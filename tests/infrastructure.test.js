@@ -1,44 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { parse } from "yaml";
 
-test("Render deployment blueprint (render.yaml) is configured for external PostgreSQL (Neon)", () => {
-  assert.ok(existsSync("render.yaml"), "render.yaml must exist at repository root");
-  const content = readFileSync("render.yaml", "utf8");
-  const doc = parse(content);
-
-  assert.ok(Array.isArray(doc.services), "render.yaml must define services");
-  // Render-managed PostgreSQL databases block must NOT exist to avoid credit card verification prompts
-  assert.equal(doc.databases, undefined, "databases block must be omitted so credit card verification is never triggered");
-
-  const webService = doc.services.find((s) => s.type === "web");
-  assert.ok(webService, "Must define a web service");
-  assert.equal(webService.name, "commonboard-backend");
-  assert.equal(webService.runtime, "node");
-  assert.equal(webService.plan, "free");
-  assert.equal(webService.healthCheckPath, "/health");
-  assert.match(webService.startCommand, /node backend\/src\/server\.js/);
-
-  // Env vars checks
-  const envVars = webService.envVars;
-  const dbUrl = envVars.find((e) => e.key === "DATABASE_URL");
-  assert.ok(dbUrl, "Must configure DATABASE_URL environment secret");
-  assert.equal(dbUrl.sync, false, "DATABASE_URL must be a manual secret provided by Neon PostgreSQL");
-
-  const geminiKey = envVars.find((e) => e.key === "GEMINI_API_KEY");
-  assert.ok(geminiKey, "Must configure GEMINI_API_KEY placeholder");
-  assert.equal(geminiKey.sync, false);
-});
-
-test("Vercel deployment configuration (vercel.json) is valid", () => {
-  assert.ok(existsSync("vercel.json"), "vercel.json must exist at root");
+test("Vercel single-project deployment configuration (vercel.json) is valid", () => {
+  assert.ok(existsSync("vercel.json"), "vercel.json must exist at repository root");
   const config = JSON.parse(readFileSync("vercel.json", "utf8"));
 
   assert.equal(config.framework, "vite");
   assert.equal(config.outputDirectory, "frontend/dist");
-  assert.ok(Array.isArray(config.rewrites), "Must contain SPA rewrites");
-  assert.equal(config.rewrites[0].destination, "/index.html");
+  assert.ok(Array.isArray(config.rewrites), "Must contain routing rewrites");
+
+  const apiRewrite = config.rewrites.find((r) => r.source === "/api/(.*)");
+  assert.ok(apiRewrite, "Must route /api/(.*) to serverless function");
+  assert.equal(apiRewrite.destination, "/api/$1");
+
+  const spaRewrite = config.rewrites.find((r) => r.source === "/(.*)");
+  assert.ok(spaRewrite, "Must route all other paths to /index.html");
+  assert.equal(spaRewrite.destination, "/index.html");
+});
+
+test("Vercel serverless API function entry points exist and export handlers", async () => {
+  const endpoints = [
+    "api/health.js",
+    "api/board.js",
+    "api/mutate.js",
+    "api/summarize.js",
+  ];
+
+  for (const ep of endpoints) {
+    assert.ok(existsSync(ep), `Serverless function ${ep} must exist`);
+    const mod = await import(`../${ep}`);
+    assert.equal(typeof mod.default, "function", `${ep} must export a default handler function`);
+  }
 });
 
 test("Environment templates contain all required configuration without leaking credentials", () => {
@@ -48,18 +41,16 @@ test("Environment templates contain all required configuration without leaking c
   const rootEnv = readFileSync(".env.example", "utf8");
   assert.match(rootEnv, /DATABASE_URL=/);
   assert.match(rootEnv, /GEMINI_API_KEY=/);
-  assert.match(rootEnv, /PORT=/);
-  assert.match(rootEnv, /VITE_WEBSOCKET_URL=/);
-  assert.match(rootEnv, /VITE_API_URL=/);
+  assert.match(rootEnv, /GEMINI_MODEL=/);
 
   const frontendEnv = readFileSync("frontend/.env.example", "utf8");
-  assert.match(frontendEnv, /VITE_WEBSOCKET_URL=/);
   assert.match(frontendEnv, /VITE_API_URL=/);
 
-  // Security check: No real API keys or AWS secrets in tracked repo files
-  for (const path of [".env.example", "frontend/.env.example", "render.yaml"]) {
+  // Security check: No real API keys, tokens, or AWS credentials in tracked files
+  for (const path of [".env.example", "frontend/.env.example", "vercel.json"]) {
     const text = readFileSync(path, "utf8");
     assert.ok(!text.includes("AIzaSy"), `${path} must not contain real Google API keys`);
     assert.ok(!text.includes("AKIA"), `${path} must not contain AWS access keys`);
+    assert.ok(!text.includes("AQ.Ab"), `${path} must not contain real Gemini tokens`);
   }
 });

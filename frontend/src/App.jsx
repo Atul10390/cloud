@@ -129,10 +129,11 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      const base = import.meta.env.VITE_API_URL;
-      if (!base || base.includes("YOUR_"))
-        throw new Error("Configure VITE_API_URL to enable AI summaries.");
-      const result = await fetch(`${base.replace(/\/$/, "")}/summarize`, {
+      const base = import.meta.env.VITE_API_URL || "";
+      const endpoint = base
+        ? `${base.replace(/\/$/, "")}/api/summarize`
+        : "/api/summarize";
+      const result = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ boardId: room }),
@@ -231,10 +232,9 @@ export default function App() {
         )}
         {status === "unconfigured" && (
           <div className="setup">
-            Connect your backend to start collaborating. Set{" "}
-            <code>VITE_WEBSOCKET_URL</code> and <code>VITE_API_URL</code> in{" "}
-            <code>frontend/.env.local</code>, then restart Vite. See the README
-            for deployment.
+            Connect your Neon database to start collaborating. Set{" "}
+            <code>DATABASE_URL</code> in your Vercel project environment
+            variables. See the README for deployment.
           </div>
         )}
         <div className="workspace">
@@ -387,7 +387,7 @@ export default function App() {
         </div>
         <footer>
           <span>COMMONBOARD / COLLABORATIVE WHITEBOARD</span>
-          <span>Real-time collaboration · Powered by ideas</span>
+          <span>Vercel Serverless · Neon PostgreSQL · Google Gemini</span>
         </footer>
       </main>
     </div>

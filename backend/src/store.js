@@ -270,6 +270,22 @@ export function createStore(pool = createPool()) {
     );
   }
 
+  async function checkRevision(id) {
+    if (!pool) {
+      if (memoryBoards.has(id)) {
+        const b = memoryBoards.get(id);
+        return { revision: b.revision, epoch: b.epoch };
+      }
+      return null;
+    }
+    const res = await pool.query(
+      `SELECT revision, epoch FROM boards WHERE board_id = $1`,
+      [id],
+    );
+    if (res.rows.length === 0) return null;
+    return { revision: Number(res.rows[0].revision), epoch: res.rows[0].epoch };
+  }
+
   async function close() {
     if (pool) {
       await pool.end();
@@ -279,9 +295,12 @@ export function createStore(pool = createPool()) {
   return {
     initDb,
     getBoard,
+    checkRevision,
     mutate,
     claimSummary,
     saveSummary,
     close,
   };
 }
+
+export const defaultStore = createStore();

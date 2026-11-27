@@ -1,155 +1,229 @@
-import { useEffect, useRef, useState } from "react";
-import { snapshotAssembler } from "./protocol.js";
-const wsUrl = import.meta.env.VITE_WEBSOCKET_URL;
+import { useEffect, useRef, useState, useCallback } from "react";
+
+const apiBase = import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/$/, "") : "";
+const BOARD_ENDPOINT = `${apiBase}/api/board`;
+const MUTATE_ENDPOINT = `${apiBase}/api/mutate`;
+
 export function useBoard(boardId) {
-  const [board, setBoard] = useState(null),
-    [status, setStatus] = useState("disconnected");
-  const [error, setError] = useState(""),
-    [pending, setPending] = useState([]);
-  const socket = useRef(null),
-    current = useRef(null),
-    outbox = useRef(new Map());
+  const [board, setBoard] = useState(null);
+  const [status, setStatus] = useState("connecting");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState([]);
+
+  const current = useRef(null);
+  const outbox = useRef(new Map());
+  const isFlushing = useRef(false);
+  const lastActiveTime = useRef(Date.now());
+  const backoffDelay = useRef(1200);
+
+  // Mark user as active (draw, note, focus) to speed up polling
+  const markActive = useCallback(() => {
+    lastActiveTime.current = Date.now();
+    backoffDelay.current = 1200;
+  }, []);
+
+  // Flush outbox queue sequentially to serverless mutation endpoint
+  const flushOutbox = useCallback(async () => {
+    if (isFlushing.current || outbox.current.size === 0 || !current.current) return;
+    isFlushing.current = true;
+
+    try {
+      while (outbox.current.size > 0) {
+        const nextOp = outbox.current.values().next().value;
+        if (!nextOp) break;
+
+        const res = await fetch(MUTATE_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            boardId,
+            action: nextOp.action,
+            requestId: nextOp.requestId,
+            epoch: current.current.epoch,
+            element: nextOp.element,
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          if (res.status === 409) {
+            // Epoch mismatch (board was cleared by collaborator)
+            outbox.current.clear();
+            setPending([]);
+            setError(data.error || "The board was cleared by another user.");
+            // Trigger immediate sync
+            await syncBoard(false);
+            break;
+          }
+          throw new Error(data.error || `Server returned ${res.status}`);
+        }
+
+        // Successfully acknowledged and persisted in Neon PostgreSQL
+        outbox.current.delete(nextOp.requestId);
+        setPending([...outbox.current.values()].map((x) => x.element).filter(Boolean));
+
+        if (data.board && data.board.revision > (current.current?.revision || 0)) {
+          current.current = data.board;
+          setBoard(data.board);
+        }
+
+        setStatus("connected");
+        backoffDelay.current = 1200;
+      }
+    } catch (err) {
+      console.warn("outbox_flush_failed", err.message);
+      setStatus("reconnecting");
+    } finally {
+      isFlushing.current = false;
+    }
+  }, [boardId]);
+
+  // Sync latest board state from Vercel Serverless Function / Neon PostgreSQL
+  const syncBoard = useCallback(async (checkOnly = false) => {
+    try {
+      const curRev = current.current ? current.current.revision : null;
+      let url = `${BOARD_ENDPOINT}?boardId=${encodeURIComponent(boardId)}`;
+      if (checkOnly && curRev !== null) {
+        url += `&revision=${curRev}`;
+      }
+
+      const res = await fetch(url, {
+        headers: { "Cache-Control": "no-cache" },
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+
+      // Zero-overhead return if board revision has not changed
+      if (data.unchanged) {
+        setStatus("connected");
+        backoffDelay.current = Math.min(backoffDelay.current, 1500);
+        return;
+      }
+
+      const next = data.board;
+      if (!next || next.boardId !== boardId) return;
+
+      if (!current.current || next.revision >= current.current.revision) {
+        current.current = next;
+        setBoard(next);
+        setStatus("connected");
+        setError("");
+        backoffDelay.current = 1200;
+
+        // Reconcile pending outbox against acknowledged elements
+        const persistedIds = new Set(next.elements.map((x) => x.id));
+        for (const [id, op] of outbox.current) {
+          if (op.epoch !== next.epoch || persistedIds.has(id)) {
+            outbox.current.delete(id);
+          }
+        }
+        setPending([...outbox.current.values()].map((x) => x.element).filter(Boolean));
+      }
+    } catch (err) {
+      console.warn("sync_failed", err.message);
+      setStatus("reconnecting");
+      backoffDelay.current = Math.min(10000, backoffDelay.current * 1.5);
+    }
+  }, [boardId]);
+
+  // Polling loop with adaptive throttling
   useEffect(() => {
-    let stopped = false,
-      retry,
-      heartbeat,
-      watchdog,
-      attempts = 0,
-      lastMessage = Date.now();
-    const assemble = snapshotAssembler();
+    let stopped = false;
+    let timer = null;
+
     current.current = null;
     setBoard(null);
     outbox.current.clear();
     setPending([]);
     setError("");
-    if (!wsUrl || wsUrl.includes("YOUR_")) {
-      setStatus("unconfigured");
-      return;
-    }
-    function connect() {
-      setStatus(attempts ? "reconnecting" : "connecting");
-      let ws,
-        needsReplay = true;
-      try {
-        const url = new URL(wsUrl);
-        url.searchParams.set("boardId", boardId);
-        ws = new WebSocket(url);
-      } catch {
-        setError("Invalid WebSocket configuration. Check frontend/.env.local.");
-        setStatus("disconnected");
+    setStatus("connecting");
+    backoffDelay.current = 1200;
+
+    // Initial load
+    syncBoard(false);
+
+    async function poll() {
+      if (stopped) return;
+
+      // Pause or slow polling if browser tab is hidden
+      if (document.visibilityState === "hidden") {
+        timer = setTimeout(poll, 15000);
         return;
       }
-      socket.current = ws;
-      ws.onopen = () => {
-        lastMessage = Date.now();
-        ws.send(JSON.stringify({ action: "sync" }));
-      };
-      ws.onmessage = (event) => {
-        if (stopped || socket.current !== ws) return;
-        lastMessage = Date.now();
-        let message;
-        try {
-          message = JSON.parse(event.data);
-        } catch {
-          return;
-        }
-        if (message.type === "error") {
-          setError(message.message);
-          if (message.requestId) outbox.current.delete(message.requestId);
-          setPending(
-            [...outbox.current.values()].map((x) => x.element).filter(Boolean),
-          );
-          ws.send(JSON.stringify({ action: "sync" }));
-          return;
-        }
-        if (message.type === "ack") {
-          outbox.current.delete(message.requestId);
-          setPending(
-            [...outbox.current.values()].map((x) => x.element).filter(Boolean),
-          );
-          return;
-        }
-        const next = assemble(message);
-        if (
-          !next ||
-          next.boardId !== boardId ||
-          (current.current && next.revision < current.current.revision)
-        )
-          return;
-        const first = needsReplay;
-        needsReplay = false;
-        if (first) setError("");
-        current.current = next;
-        setBoard(next);
-        setStatus("connected");
-        attempts = 0;
-        const ids = new Set(next.elements.map((x) => x.id));
-        for (const [id, operation] of outbox.current) {
-          if (operation.epoch !== next.epoch || ids.has(id))
-            outbox.current.delete(id);
-        }
-        setPending(
-          [...outbox.current.values()].map((x) => x.element).filter(Boolean),
-        );
-        if (first)
-          for (const operation of outbox.current.values())
-            ws.send(JSON.stringify(operation));
-      };
-      ws.onerror = () =>
-        setError("Connection interrupted. Retrying automatically.");
-      ws.onclose = () => {
-        if (stopped) return;
-        setStatus("reconnecting");
-        retry = setTimeout(
-          connect,
-          Math.min(15000, 700 * 2 ** attempts++) + Math.random() * 300,
-        );
-      };
-    }
-    connect();
-    heartbeat = setInterval(() => {
-      const ws = socket.current;
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "sync" }));
-        for (const op of outbox.current.values()) ws.send(JSON.stringify(op));
+
+      // Adaptive interval: 1.2s when actively drawing/viewing, 4s when idle > 25s
+      const isIdle = Date.now() - lastActiveTime.current > 25000;
+      const interval = isIdle ? 4000 : backoffDelay.current;
+
+      await syncBoard(true);
+      await flushOutbox();
+
+      if (!stopped) {
+        timer = setTimeout(poll, interval);
       }
-    }, 15000);
-    watchdog = setInterval(() => {
-      if (
-        socket.current?.readyState === WebSocket.OPEN &&
-        Date.now() - lastMessage > 45000
-      )
-        socket.current.close();
-    }, 5000);
+    }
+
+    timer = setTimeout(poll, 1200);
+
+    // Fast wake-up when tab becomes visible or receives focus
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        markActive();
+        syncBoard(true);
+      }
+    }
+
+    window.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", markActive);
+
     return () => {
       stopped = true;
-      clearTimeout(retry);
-      clearInterval(heartbeat);
-      clearInterval(watchdog);
-      socket.current?.close();
+      clearTimeout(timer);
+      window.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", markActive);
     };
-  }, [boardId]);
-  function send(operation) {
-    if (
-      socket.current?.readyState !== WebSocket.OPEN ||
-      !current.current ||
-      status !== "connected"
-    )
-      return false;
-    if (outbox.current.size >= 40) {
-      setError(
-        "Waiting for the server to save your changes. Please pause drawing.",
-      );
-      return false;
-    }
-    const requestId = operation.element?.id || crypto.randomUUID();
-    const message = { ...operation, requestId, epoch: current.current.epoch };
-    outbox.current.set(requestId, message);
-    setPending(
-      [...outbox.current.values()].map((x) => x.element).filter(Boolean),
-    );
-    socket.current.send(JSON.stringify(message));
-    return true;
-  }
+  }, [boardId, syncBoard, flushOutbox, markActive]);
+
+  // Send mutation from user action (pen stroke, note, clear)
+  const send = useCallback(
+    (operation) => {
+      if (!current.current) return false;
+      markActive();
+
+      if (outbox.current.size >= 40) {
+        setError("Waiting for server to save your changes. Please pause drawing.");
+        return false;
+      }
+
+      const requestId = operation.element?.id || crypto.randomUUID();
+      const message = {
+        ...operation,
+        requestId,
+        epoch: current.current.epoch,
+      };
+
+      outbox.current.set(requestId, message);
+
+      // Optimistic local UI update: draw immediately with zero latency
+      if (operation.action === "draw" && operation.element) {
+        setPending([...outbox.current.values()].map((x) => x.element).filter(Boolean));
+      } else if (operation.action === "clear") {
+        // Clear optimistically for instant response
+        setPending([]);
+      }
+
+      // Trigger immediate background flush to Vercel Serverless Function
+      flushOutbox();
+      return true;
+    },
+    [markActive, flushOutbox],
+  );
+
   return { board, status, error, setError, pending, send };
 }

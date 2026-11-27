@@ -7,10 +7,10 @@ This document explains the technical architecture, design patterns, protocols, a
 ## 1. Executive Summary & Problem Statement
 
 ### What is Commonboard?
-Commonboard is a cloud-based real-time collaborative whiteboard web application. It allows multiple users across different physical locations to draw, write text notes, erase, and brainstorm on a shared digital canvas simultaneously, while an integrated AI model (Google Gemini) analyzes and summarizes the ideas on the board with a single click.
+Commonboard is a cloud-native, serverless collaborative whiteboard web application. It allows multiple users to sketch, take typed notes, erase, and brainstorm on a shared digital canvas simultaneously, while an integrated AI model (Google Gemini) analyzes and summarizes the ideas on the board with a single click.
 
-### What problem does it solve?
-Most online collaboration tools either require expensive paid licenses, enforce complex user registration walls, or depend heavily on proprietary cloud infrastructure (like AWS DynamoDB, API Gateway, and Lambda). Commonboard provides a lightweight, frictionless, URL-shareable collaborative space that operates on standard open web protocols (Native WebSockets, Express, React, and PostgreSQL) with zero vendor lock-in.
+### What makes this implementation special?
+The entire application runs as a **single project on Vercel** using serverless functions and **Neon Serverless PostgreSQL**. It requires **zero credit cards**, zero long-running container servers, and zero third-party subscription fees, while delivering sub-millisecond local drawing responsiveness and reliable multi-user synchronization.
 
 ---
 
@@ -30,43 +30,45 @@ Most online collaboration tools either require expensive paid licenses, enforce 
 +-------------------------------------------------------------+
 
          |                                           ^
-         | 3. WSS Connection (wss://.../?boardId=xyz) | 4. Real-time Snapshots & ACKs
+         | 3. REST Calls (/api/board, /api/mutate)    | 4. JSON Responses
          v                                           |
 +-------------------------------------------------------------+
-|                  RENDER WEB SERVICE (Node.js)               |
-|  - Express HTTP Server (/health, /summarize)                |
-|  - Native WebSocket Engine ('ws' library)                   |
-|  - In-Memory Room Manager (Map<boardId, Set<WebSocket>>)    |
-|  - Pure JavaScript PNG Rasterizer ('pngjs')                 |
+|               VERCEL SERVERLESS FUNCTIONS (Node.js)         |
+|  - /api/health    : Health check & DB diagnostics           |
+|  - /api/board     : Adaptive revision checks & state sync   |
+|  - /api/mutate    : Atomic mutations with row locks (CAS)   |
+|  - /api/summarize : Multi-modal Gemini AI summarization     |
 +-------------------------------------------------------------+
          |                                           ^
          | 5. ACID Transaction (SELECT ... FOR UPDATE)| 6. Persistent Board State
          v                                           |
 +-------------------------------------------------------------+
-|             NEON SERVERLESS POSTGRESQL (v16)                |
+|               NEON SERVERLESS POSTGRESQL (v16)              |
 |  - Table: boards                                            |
 |  - Columns: board_id (PK), elements (JSONB), revision, epoch|
 +-------------------------------------------------------------+
          |
-         | 7. HTTPS POST (Text notes + In-memory PNG)
+         | 7. HTTPS POST (In-memory PNG + Text notes)
          v
 +-------------------------------------------------------------+
 |                    GOOGLE GEMINI API                        |
-|  Model: gemini-flash-lite-latest (Multi-modal content)      |
+|  Model: gemini-flash-lite-latest (Multi-modal vision & text)|
 +-------------------------------------------------------------+
 ```
 
-### Why Vercel for Frontend and Render for Backend? (Option B vs Option A)
+### Why Vercel Serverless with Adaptive Polling?
 
-During the architectural evaluation, two options were considered:
+1. **The Serverless WebSocket Problem:**
+   - On serverless platforms (including Vercel Functions), individual function instances are ephemeral and scale horizontally across different physical containers and regions.
+   - Connections are pinned to specific instances. If User A connects to Instance 1 and User B connects to Instance 2, a WebSocket server inside Instance 1 **cannot broadcast** to User B without an external pub/sub cluster (such as Redis).
+   - Furthermore, Vercel Functions on the Hobby plan enforce a strict **5-minute (300 second) maximum duration limit** on WebSocket connections, causing frequent forced disconnects.
 
-1. **Option A — Pure Vercel Serverless:**
-   - *Why it was rejected:* Vercel Serverless Functions are ephemeral, short-lived HTTP worker processes (10 to 60-second execution caps). They cannot maintain persistent, bi-directional WebSocket connections. Attempting real-time collaboration on serverless would force the use of third-party pub/sub aggregators (like Pusher or Ably) or frequent client polling, which introduces latency, third-party vendor lock-in, and restrictive free-tier connection limits.
-
-2. **Option B — Decoupled Vercel + Render (Selected Architecture):**
-   - **Frontend on Vercel:** Static single-page application built with React and Vite. Deployed globally on Vercel's Edge CDN, ensuring instant page load times and zero server compute cost for frontend assets.
-   - **Backend on Render:** A continuous, long-running Node.js process with a native WebSocket server (`ws`). It maintains persistent TCP socket connections, manages in-memory rooms with sub-millisecond dispatching, and interacts directly with PostgreSQL.
-   - **Database on Neon:** Free serverless PostgreSQL with ACID transactions, JSONB document storage, SSL connection pooling, and row-level locking (requires zero credit card verification).
+2. **The Adaptive Polling Solution:**
+   - **Optimistic Local Drawing (0ms Latency):** When an artist draws, strokes render on the local HTML5 canvas immediately with zero lag.
+   - **Atomic Mutations:** Mutations are sent to `/api/mutate` where Neon PostgreSQL locks the row (`SELECT ... FOR UPDATE`), increments the revision, and commits the stroke atomically.
+   - **Lightweight Revision Checks:** Collaborators poll `/api/board?boardId=...&revision=N` every 1.2s. If the revision hasn't changed, the server returns `{ unchanged: true }` (20 bytes), requiring near-zero bandwidth and minimal DB compute.
+   - **Battery & Bandwidth Throttling:** When idle (>25s), polling slows to 4s; when the tab is hidden, polling pauses completely.
+   - **Result:** 100% reliable synchronization across any number of instances with zero Redis cost and zero credit cards.
 
 ---
 
@@ -74,64 +76,23 @@ During the architectural evaluation, two options were considered:
 
 ### 1. Canvas Coordinate System & High DPI Support
 The drawing canvas operates on a logical coordinate space of **1440 × 900 pixels**:
-- Regardless of whether a user is on a 4K desktop monitor or a 390px mobile smartphone screen, coordinates are mathematically scaled using:
+- Regardless of device resolution, coordinates are mapped from screen pixels to logical coordinates:
   $$\text{canvasX} = \frac{(\text{clientX} - \text{rect.left}) \times 1440}{\text{rect.width}}$$
   $$\text{canvasY} = \frac{(\text{clientY} - \text{rect.top}) \times 900}{\text{rect.height}}$$
-- This guarantees that a stroke drawn on an iPhone appears in the exact same proportion and position on a collaborator's laptop.
+- A drawing made on a phone appears at the exact same location and scale on a laptop.
 
-### 2. High-Frequency Vector Streaming (Chunking)
-- To achieve a responsive feel without flooding the network, strokes are batched during pointer movement:
-  - When the user draws with the pen or eraser, points are accumulated in a local stroke buffer.
-  - As soon as the stroke reaches **60 points** or **180 milliseconds** have elapsed, the segment is flushed over the WebSocket.
-  - This delivers a seamless real-time "live drawing" sensation to collaborators while keeping network packets lightweight.
-
-### 3. Outbox Queue & Optimistic UI
+### 2. Outbox Queue & Optimistic UI
 In `useBoard.js`:
-- When a user draws or writes, the element is rendered optimistically on the canvas immediately.
-- The mutation is added to an `outbox` map keyed by `requestId`.
-- If a temporary network disconnect occurs, the outbox retains the unsaved strokes and automatically replays them when the connection is restored.
-- Once the server persists the element in PostgreSQL and sends back an `ack` frame, the element is cleared from the outbox.
+- Every pen stroke, text note, or clear action is immediately placed in an in-memory `outbox` map.
+- The UI displays pending strokes immediately so the user never feels network lag.
+- The outbox flushes operations in the background to `/api/mutate`.
+- Once acknowledged by the server, items are removed from the outbox.
 
 ---
 
-## 4. Real-Time WebSocket Communication & Concurrency
+## 4. Concurrency Control & Database Design
 
-### 1. Native WebSocket Engine (`ws`)
-Instead of heavy abstractions like Socket.io (which add polling fallbacks and large client libraries), Commonboard uses standard, native browser WebSockets and Node.js `ws`:
-- Zero client-side library dependencies (`new WebSocket(...)`).
-- Raw binary/text framing with minimal protocol overhead.
-
-### 2. Room Management
-The backend maintains an in-memory `Map`:
-```javascript
-const rooms = new Map(); // boardId -> Set<WebSocket>
-```
-- When a client connects with `?boardId=room-123`, their socket is added to the room set.
-- When an update occurs, the server iterates through only the sockets in that specific room set and broadcasts the snapshot.
-- Sockets in `room-abc` receive zero data from `room-xyz`, guaranteeing 100% room isolation.
-
-### 3. Snapshot Framing (Chunking)
-To prevent network buffering and frame size overflow:
-- The backend serializes the board into JSON and splits it into chunks of **4,000 characters** via `snapshotFrames()`.
-- The frontend `snapshotAssembler()` collects the chunked frames, reassembles them, and parses the complete board.
-
-### 4. Clear/Reset Epoch Protection
-A common race condition in collaborative tools occurs when User A clears the board while User B is in the middle of sending a stroke. Without protection, User B's pending stroke would "resurrect" on the cleared board.
-- **Solution:** Every board has a unique `epoch` (UUID).
-- When a board is cleared, the backend assigns a **new epoch**.
-- Any incoming stroke carrying the old epoch is rejected with HTTP 409:
-  ```javascript
-  if (message.epoch !== board.epoch) {
-    throw new AppError("The board was cleared. Reloaded the latest board; please try again.", 409);
-  }
-  ```
-
----
-
-## 5. Database Architecture & Concurrency Control
-
-### 1. PostgreSQL Schema Design
-The `boards` table uses JSONB to store drawing elements:
+### 1. PostgreSQL Schema with JSONB
 ```sql
 CREATE TABLE IF NOT EXISTS boards (
   board_id VARCHAR(64) PRIMARY KEY,
@@ -147,9 +108,8 @@ CREATE TABLE IF NOT EXISTS boards (
 );
 ```
 
-### 2. Concurrency Control: Row-Level Locking (`SELECT ... FOR UPDATE`)
-When two users draw at the exact same instant, naive database updates can cause lost updates (race conditions).
-Commonboard solves this using PostgreSQL ACID transactions with row-level locks:
+### 2. Row-Level Locking (`SELECT ... FOR UPDATE`)
+To prevent two simultaneous drawings from overwriting each other:
 ```javascript
 await client.query("BEGIN");
 const res = await client.query(
@@ -164,60 +124,53 @@ await client.query(
 );
 await client.query("COMMIT");
 ```
-- `FOR UPDATE` serializes concurrent mutations on the same board row.
-- `revision = before.revision` ensures Compare-And-Swap (CAS) consistency.
-- No lost strokes; every stroke is sequenced deterministically.
+- PostgreSQL serializes concurrent updates on the board.
+- The revision check (`WHERE revision = before.revision`) enforces Compare-And-Swap (CAS) consistency.
+
+### 3. Clear/Reset Epoch Protection
+- Every board has a UUID `epoch`.
+- When a user clears the board, the server generates a new `epoch`.
+- In-flight strokes from other users carrying the old epoch are rejected with HTTP 409, preventing deleted drawings from "resurrecting" on a blank canvas.
 
 ---
 
-## 6. Google Gemini AI Multi-Modal Integration
+## 5. Google Gemini AI Multi-Modal Integration
 
-### 1. Why Multi-Modal?
-Whiteboards contain two distinct forms of data:
-1. **Visual drawings and diagrams** (lines, flowcharts, doodles, arrows).
-2. **Semantic typed text notes** with spatial coordinates.
-
-Passing only text would ignore diagrams; passing only an image might blur small text. Commonboard combines both:
-- **Pure-JS Rasterization (`raster.js`):** The backend renders the vector points into a clean 720 × 450 PNG image in memory using `pngjs` (no heavy dependencies like Cairo or native C++ libraries).
-- **Structured Text Coordinates:** Text notes are extracted as structured JSON `[{ text, x, y }]`.
-- Both the PNG and JSON are sent in a single multi-modal request to `gemini-1.5-flash`.
-
-### 2. Security & Rate Limiting
-- The `GEMINI_API_KEY` is kept exclusively on the Render server. It is never transmitted to the client or embedded in client code.
-- **Cooldown Lock:** To prevent API quota exhaustion and accidental double-clicks, the database enforces an atomic 15-second cooldown per board (`summary_after` timestamp).
+- **Pure-JS Rasterization (`raster.js`):** The backend renders vector stroke coordinates into a 720 × 450 PNG image in memory using `pngjs` (no native C++ dependencies).
+- **Multi-Modal Request:** Both the PNG image and typed text notes with coordinates are sent to `gemini-flash-lite-latest`.
+- **Server-Side Security:** `GEMINI_API_KEY` is kept exclusively on Vercel's serverless functions; it is never exposed in browser network traffic.
+- **Cooldown Lock:** An atomic 15-second cooldown timestamp (`summary_after`) in PostgreSQL prevents accidental spam or API quota exhaustion.
 
 ---
 
-## 7. Viva Q&A Cheat Sheet (Top 10 Questions)
+## 6. Viva Q&A Cheat Sheet (Top 10 Questions)
 
-#### Q1: Why did you not use Firebase or Supabase Realtime?
-> **Answer:** While Firebase and Supabase offer managed real-time subscriptions, they introduce vendor lock-in, client-side SDK overhead, and proprietary protocols. Commonboard uses standard native WebSockets (`ws`) and PostgreSQL. This demonstrates mastery of raw network protocols, concurrency control, and portable web architecture.
+#### Q1: Why did you migrate from Render to Vercel Serverless?
+> **Answer:** Render now requires credit card verification to provision databases and maintain web services. By migrating to Vercel Serverless Functions with Neon PostgreSQL, the entire project runs 100% free with zero credit card requirements and automatic global scaling.
 
-#### Q2: What happens if a user's internet disconnects while drawing?
-> **Answer:** The frontend `useBoard` hook detects socket termination via `ws.onclose`. It switches status to `reconnecting` and queues any pending strokes in an in-memory `outbox`. When connectivity returns, exponential backoff reconnects the client, sends a `sync` action to fetch any changes made by collaborators, and flushes the outbox.
+#### Q2: Why not use WebSockets in Vercel Serverless Functions?
+> **Answer:** In serverless architecture, each client connection can be assigned to a different function instance. Without a separate pub/sub message broker like Redis, Instance A cannot broadcast to Instance B. Furthermore, Vercel Hobby plan has a 5-minute timeout on connections. Adaptive revision polling backed by Neon PostgreSQL solves this cleanly with zero external infrastructure.
 
-#### Q3: How do you prevent two users from overwriting each other's drawings?
-> **Answer:** We employ two layers of protection:
-> 1. Each drawing element has a unique client-generated UUID. If an element with that ID is already present, it is deduplicated.
-> 2. Database writes use PostgreSQL transactions with `SELECT ... FOR UPDATE` row locks and a revision counter (Compare-And-Swap). If two updates arrive simultaneously, PostgreSQL serializes them, guaranteeing that both strokes are merged into the elements array without data loss.
+#### Q3: Does polling make drawing feel slow?
+> **Answer:** No! Drawing feels instantaneous (0ms latency) because the frontend uses an optimistic UI with an outbox queue. Local strokes render on the canvas immediately while saving in the background. Remote collaborators receive updates within ~1 second.
 
-#### Q4: Why is there an `epoch` attribute on the board?
-> **Answer:** The `epoch` is a UUID generated when a board is created or cleared. It protects against "zombie stroke" race conditions: if User A clears the board while User B is transmitting an in-flight stroke, User B's stroke carries the old epoch and is immediately rejected by the server instead of resurrecting old drawings on a blank canvas.
+#### Q4: How do you prevent excessive database queries during polling?
+> **Answer:** We implemented conditional revision checks: `/api/board?boardId=...&revision=N`. If the database revision matches the client's revision, the server returns `{ unchanged: true }` without fetching the full elements array. Furthermore, polling pauses when the tab is hidden and slows down to 4s when idle.
 
-#### Q5: How is the canvas responsive across desktop and mobile devices?
-> **Answer:** The canvas uses a fixed logical coordinate resolution of 1440 × 900. Mouse and touch event coordinates are mapped from CSS pixel space to logical canvas space using bounding rect scaling. CSS media queries adapt the toolbar and sidebar layout for mobile viewports without distorting drawing coordinates.
+#### Q5: How do you prevent two users from overwriting each other's drawings?
+> **Answer:** Database writes use PostgreSQL transactions with `SELECT ... FOR UPDATE` row-level locking and Compare-And-Swap (CAS) revision counters. When two strokes arrive simultaneously, PostgreSQL serializes them, merging both strokes safely.
 
-#### Q6: Why did you choose PostgreSQL over MongoDB or DynamoDB?
-> **Answer:** PostgreSQL provides the best of both worlds: strict ACID transactions with row-level locking for concurrency control, combined with native JSONB support for flexible, document-style element storage. It is also available as a fully managed free-tier resource on Render.
+#### Q6: What is the purpose of the board `epoch`?
+> **Answer:** The `epoch` is a unique UUID that resets whenever a board is cleared. It prevents a race condition where a delayed stroke sent right before a board clear resurrects old drawings onto a blank canvas.
 
-#### Q7: How does the AI summarize hand drawings?
-> **Answer:** The backend has a custom rasterizer (`raster.js`) written in pure JavaScript using `pngjs`. It iterates through vector stroke coordinates and paints them into an in-memory PNG image. This PNG, along with typed notes, is sent to Google's multi-modal `gemini-1.5-flash` model via REST API.
+#### Q7: Why did you choose Neon PostgreSQL?
+> **Answer:** Neon is a serverless PostgreSQL database that offers a generous free tier with zero credit card verification. It provides standard PostgreSQL features (ACID transactions, JSONB, row-level locking) and connection pooling with SSL.
 
-#### Q8: How is the API key protected from being stolen in the browser?
-> **Answer:** The Gemini API key is stored as a secure environment variable (`GEMINI_API_KEY`) on the Render backend service. The frontend only communicates with our own backend endpoint (`POST /summarize`), passing the `boardId`. The backend authenticates with Gemini server-to-server.
+#### Q8: How does the AI summarize hand drawings?
+> **Answer:** The backend uses `raster.js` to paint vector stroke coordinates into an in-memory PNG using `pngjs`. This PNG image, along with typed text notes and coordinates, is sent to Google's multi-modal `gemini-flash-lite-latest` model.
 
-#### Q9: What happens if the Render free-tier instance goes to sleep?
-> **Answer:** Render free-tier instances enter sleep mode after 15 minutes of inactivity. When a user opens the app, the frontend indicates "connecting" while Render spins up the container (takes approximately 30–45 seconds). Once awake, the WebSocket connection automatically establishes, and all board data is loaded from the persistent PostgreSQL database.
+#### Q9: How is the API key protected from being stolen?
+> **Answer:** The Gemini API key is stored strictly as a server-side environment variable on Vercel. The browser only calls our `/api/summarize` endpoint with a `boardId`; it never has access to the Gemini key.
 
 #### Q10: How did you test the application?
-> **Answer:** We built a 25-test automated suite using Node.js's built-in test runner. It tests domain validation, stroke limits, snapshot chunking, WebSocket room isolation, PostgreSQL query transactions, AI error handling, and deployment configuration contracts. Additionally, `scripts/smoke.mjs` executes an end-to-end integration test simulating two concurrent WebSocket clients drawing and syncing in real time.
+> **Answer:** We wrote a 30-test automated suite using Node.js's built-in test runner. It tests domain validation, stroke limits, snapshot chunking, serverless API endpoints (`/api/board`, `/api/mutate`, `/api/health`), concurrent multi-instance updates, and Vercel routing configuration.
