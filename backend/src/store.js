@@ -54,28 +54,67 @@ export function createStore(pool = createPool()) {
   // In-memory backing store only for non-production environments when pool is omitted
   const memoryBoards = new Map();
 
-  async function initDb() {
+  let initPromise = null;
+
+  async function ensureInitialized() {
     if (!pool) return;
-    const client = await pool.connect();
-    try {
-      await client.query(`
-        CREATE TABLE IF NOT EXISTS boards (
-          board_id VARCHAR(64) PRIMARY KEY,
-          revision INTEGER NOT NULL DEFAULT 0,
-          epoch VARCHAR(64) NOT NULL,
-          elements JSONB NOT NULL DEFAULT '[]'::jsonb,
-          last_clear_id VARCHAR(64),
-          summary_after BIGINT DEFAULT 0,
-          summary TEXT,
-          summary_revision INTEGER DEFAULT 0,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        CREATE INDEX IF NOT EXISTS idx_boards_updated_at ON boards (updated_at);
-      `);
-    } finally {
-      client.release();
+    if (!initPromise) {
+      initPromise = (async () => {
+        if (typeof pool.connect === "function") {
+          const client = await pool.connect();
+          try {
+            await client.query(`
+              CREATE TABLE IF NOT EXISTS boards (
+                board_id VARCHAR(64) PRIMARY KEY,
+                revision INTEGER NOT NULL DEFAULT 0,
+                epoch VARCHAR(64) NOT NULL,
+                elements JSONB NOT NULL DEFAULT '[]'::jsonb,
+                last_clear_id VARCHAR(64),
+                summary_after BIGINT DEFAULT 0,
+                summary TEXT,
+                summary_revision INTEGER DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+              );
+              CREATE INDEX IF NOT EXISTS idx_boards_updated_at ON boards (updated_at);
+            `);
+          } catch (err) {
+            initPromise = null;
+            throw err;
+          } finally {
+            if (client && typeof client.release === "function") {
+              client.release();
+            }
+          }
+        } else if (typeof pool.query === "function") {
+          try {
+            await pool.query(`
+              CREATE TABLE IF NOT EXISTS boards (
+                board_id VARCHAR(64) PRIMARY KEY,
+                revision INTEGER NOT NULL DEFAULT 0,
+                epoch VARCHAR(64) NOT NULL,
+                elements JSONB NOT NULL DEFAULT '[]'::jsonb,
+                last_clear_id VARCHAR(64),
+                summary_after BIGINT DEFAULT 0,
+                summary TEXT,
+                summary_revision INTEGER DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+              );
+              CREATE INDEX IF NOT EXISTS idx_boards_updated_at ON boards (updated_at);
+            `);
+          } catch (err) {
+            initPromise = null;
+            throw err;
+          }
+        }
+      })();
     }
+    return initPromise;
+  }
+
+  async function initDb() {
+    return ensureInitialized();
   }
 
   async function getBoard(id, create = false) {
@@ -91,6 +130,8 @@ export function createStore(pool = createPool()) {
       memoryBoards.set(id, item);
       return item;
     }
+
+    await ensureInitialized();
 
     const res = await pool.query(
       `SELECT board_id, revision, epoch, elements, last_clear_id, summary_after, summary, summary_revision, updated_at
@@ -139,6 +180,8 @@ export function createStore(pool = createPool()) {
       memoryBoards.set(id, after);
       return after;
     }
+
+    await ensureInitialized();
 
     const client = await pool.connect();
     try {
@@ -229,6 +272,8 @@ export function createStore(pool = createPool()) {
       return;
     }
 
+    await ensureInitialized();
+
     const res = await pool.query(
       `UPDATE boards
        SET summary_after = $1, revision = revision + 1, updated_at = NOW()
@@ -262,6 +307,8 @@ export function createStore(pool = createPool()) {
       return;
     }
 
+    await ensureInitialized();
+
     await pool.query(
       `UPDATE boards
        SET summary = $1, summary_revision = $2, updated_at = NOW()
@@ -278,6 +325,9 @@ export function createStore(pool = createPool()) {
       }
       return null;
     }
+
+    await ensureInitialized();
+
     const res = await pool.query(
       `SELECT revision, epoch FROM boards WHERE board_id = $1`,
       [id],
@@ -287,6 +337,7 @@ export function createStore(pool = createPool()) {
   }
 
   async function close() {
+    initPromise = null;
     if (pool) {
       await pool.end();
     }

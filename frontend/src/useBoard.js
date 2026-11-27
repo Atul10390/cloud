@@ -13,8 +13,11 @@ export function useBoard(boardId) {
   const current = useRef(null);
   const outbox = useRef(new Map());
   const isFlushing = useRef(false);
+  const isSyncing = useRef(false);
+  const syncAbortCtrl = useRef(null);
   const lastActiveTime = useRef(Date.now());
   const backoffDelay = useRef(1200);
+  const lastLoggedError = useRef(null);
 
   // Mark user as active (draw, note, focus) to speed up polling
   const markActive = useCallback(() => {
@@ -69,11 +72,18 @@ export function useBoard(boardId) {
         }
 
         setStatus("connected");
+        setError("");
         backoffDelay.current = 1200;
+        lastLoggedError.current = null;
       }
     } catch (err) {
-      console.warn("outbox_flush_failed", err.message);
-      setStatus("reconnecting");
+      if (err.name !== "AbortError") {
+        if (lastLoggedError.current !== err.message) {
+          console.warn("outbox_flush_failed", err.message);
+          lastLoggedError.current = err.message;
+        }
+        setStatus("reconnecting");
+      }
     } finally {
       isFlushing.current = false;
     }
@@ -81,6 +91,16 @@ export function useBoard(boardId) {
 
   // Sync latest board state from Vercel Serverless Function / Neon PostgreSQL
   const syncBoard = useCallback(async (checkOnly = false) => {
+    if (isSyncing.current) return;
+    isSyncing.current = true;
+
+    // Abort prior in-flight fetch if still pending
+    if (syncAbortCtrl.current) {
+      syncAbortCtrl.current.abort();
+    }
+    const controller = new AbortController();
+    syncAbortCtrl.current = controller;
+
     try {
       const curRev = current.current ? current.current.revision : null;
       let url = `${BOARD_ENDPOINT}?boardId=${encodeURIComponent(boardId)}`;
@@ -90,6 +110,7 @@ export function useBoard(boardId) {
 
       const res = await fetch(url, {
         headers: { "Cache-Control": "no-cache" },
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -103,6 +124,7 @@ export function useBoard(boardId) {
       if (data.unchanged) {
         setStatus("connected");
         backoffDelay.current = Math.min(backoffDelay.current, 1500);
+        lastLoggedError.current = null;
         return;
       }
 
@@ -115,6 +137,7 @@ export function useBoard(boardId) {
         setStatus("connected");
         setError("");
         backoffDelay.current = 1200;
+        lastLoggedError.current = null;
 
         // Reconcile pending outbox against acknowledged elements
         const persistedIds = new Set(next.elements.map((x) => x.id));
@@ -126,13 +149,25 @@ export function useBoard(boardId) {
         setPending([...outbox.current.values()].map((x) => x.element).filter(Boolean));
       }
     } catch (err) {
-      console.warn("sync_failed", err.message);
+      if (err.name === "AbortError") return;
+
+      if (lastLoggedError.current !== err.message) {
+        console.warn("sync_failed", err.message);
+        lastLoggedError.current = err.message;
+      }
+
       setStatus("reconnecting");
-      backoffDelay.current = Math.min(10000, backoffDelay.current * 1.5);
+      backoffDelay.current = Math.min(10000, Math.round(backoffDelay.current * 1.8));
+
+      if (!current.current) {
+        setError("Connecting to whiteboard database... Retrying automatically.");
+      }
+    } finally {
+      isSyncing.current = false;
     }
   }, [boardId]);
 
-  // Polling loop with adaptive throttling
+  // Polling loop with adaptive throttling and visibility control
   useEffect(() => {
     let stopped = false;
     let timer = null;
@@ -144,6 +179,7 @@ export function useBoard(boardId) {
     setError("");
     setStatus("connecting");
     backoffDelay.current = 1200;
+    lastLoggedError.current = null;
 
     // Initial load
     syncBoard(false);
@@ -153,7 +189,7 @@ export function useBoard(boardId) {
 
       // Pause or slow polling if browser tab is hidden
       if (document.visibilityState === "hidden") {
-        timer = setTimeout(poll, 15000);
+        timer = setTimeout(poll, 25000);
         return;
       }
 
@@ -185,6 +221,9 @@ export function useBoard(boardId) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      if (syncAbortCtrl.current) {
+        syncAbortCtrl.current.abort();
+      }
       window.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", markActive);
     };

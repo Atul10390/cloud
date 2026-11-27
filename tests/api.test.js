@@ -162,3 +162,21 @@ test("api/mutate rejects mismatched element IDs and handles clear action safely"
   assert.equal(clearReq.getBody().board.elements.length, 0);
   assert.notEqual(clearReq.getBody().board.epoch, initialBoard.epoch);
 });
+
+test("api endpoints enforce HTTP methods, error structures, and request IDs", async () => {
+  // Method 405 checks
+  const postBoard = mockReqRes({ method: "POST" });
+  await boardHandler(postBoard.req, postBoard.res);
+  assert.equal(postBoard.getStatus(), 405);
+
+  const getMutate = mockReqRes({ method: "GET" });
+  await mutateHandler(getMutate.req, getMutate.res);
+  assert.equal(getMutate.getStatus(), 405);
+
+  // Invalid boardId on GET /api/board
+  const invalidId = mockReqRes({ method: "GET", query: { boardId: "short" } });
+  await boardHandler(invalidId.req, invalidId.res);
+  assert.equal(invalidId.getStatus(), 400);
+  assert.ok(invalidId.getBody().requestId);
+  assert.match(invalidId.getBody().error, /Board ID must contain/);
+});

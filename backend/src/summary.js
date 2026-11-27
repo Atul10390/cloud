@@ -161,8 +161,19 @@ export function summaryHandler({
         summary: summaryText,
       };
 
+      function applyHeaders(target, headers) {
+        if (!target) return;
+        if (typeof target.set === "function") {
+          target.set(headers);
+        } else if (typeof target.setHeader === "function") {
+          for (const [k, v] of Object.entries(headers)) {
+            target.setHeader(k, v);
+          }
+        }
+      }
+
       if (isExpress) {
-        res.set(corsHeaders);
+        applyHeaders(res, corsHeaders);
         return res.status(200).json(payload);
       }
 
@@ -184,7 +195,13 @@ export function summaryHandler({
           : "Summary service unavailable. Please retry shortly.";
 
       if (isExpress) {
-        res.set(corsHeaders);
+        if (typeof res.set === "function") {
+          res.set(corsHeaders);
+        } else if (typeof res.setHeader === "function") {
+          for (const [k, v] of Object.entries(corsHeaders)) {
+            res.setHeader(k, v);
+          }
+        }
         return res.status(statusCode).json({ error: errorMsg });
       }
 
