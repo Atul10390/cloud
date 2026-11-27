@@ -1,13 +1,13 @@
 # Commonboard — Complete Step-by-Step Cloud Deployment Guide
 
-This guide provides **foolproof, click-by-click instructions** to deploy Commonboard to **Render** (Backend & Database) and **Vercel** (Frontend) completely on their free tiers.
+This guide provides **foolproof, click-by-click instructions** to deploy Commonboard to **Render** (Backend), **Vercel** (Frontend), and **Neon** (PostgreSQL Database) **100% free of charge with ZERO credit card verification required**.
 
 ---
 
 ## 📋 Table of Contents
 1. [Required Free Accounts](#1-required-free-accounts)
-2. [Step 1: Push Code to Your GitHub Fork](#step-1-push-code-to-your-github-fork)
-3. [Step 2: Deploy PostgreSQL Database on Render](#step-2-deploy-postgresql-database-on-render)
+2. [Step 1: Push Code to Your GitHub Repository](#step-1-push-code-to-your-github-repository)
+3. [Step 2: Create Free PostgreSQL Database on Neon (No Credit Card)](#step-2-create-free-postgresql-database-on-neon-no-credit-card)
 4. [Step 3: Deploy Node.js & WebSocket Backend on Render](#step-3-deploy-nodejs--websocket-backend-on-render)
 5. [Step 4: Deploy React Frontend on Vercel](#step-4-deploy-react-frontend-on-vercel)
 6. [Step 5: End-to-End Live Verification](#step-5-end-to-end-live-verification)
@@ -17,103 +17,90 @@ This guide provides **foolproof, click-by-click instructions** to deploy Commonb
 
 ## 1. Required Free Accounts
 
-Ensure you have free accounts on the following platforms:
+Ensure you have free accounts on the following platforms (all can be signed into with your single GitHub account):
 - **GitHub**: [https://github.com](https://github.com)
-- **Render**: [https://render.com](https://render.com) *(Click "Sign in with GitHub")*
-- **Vercel**: [https://vercel.com](https://vercel.com) *(Click "Sign in with GitHub")*
+- **Neon**: [https://neon.tech](https://neon.tech) *(Sign up with GitHub — **No credit card requested**)*
+- **Render**: [https://render.com](https://render.com) *(Sign in with GitHub — Free Web Service requires **No credit card**)*
+- **Vercel**: [https://vercel.com](https://vercel.com) *(Sign in with GitHub — **No credit card requested**)*
 - **Google AI Studio**: [https://aistudio.google.com](https://aistudio.google.com) *(For Gemini AI Key)*
 
 > [!NOTE]
-> All chosen tiers are **100% Free** ($0 / month). No credit card is required on Render or Vercel for these services.
+> All services run on **100% Free Tiers** ($0 / month). By using Neon for PostgreSQL instead of Render-managed PostgreSQL, you completely bypass Render's credit card verification prompt.
 
 ---
 
-## Step 1: Push Code to Your GitHub Fork
+## Step 1: Push Code to Your GitHub Repository
 
-Your local repository has two branches:
-- `main`: Holds the original untouched AWS implementation.
-- `migration/render-vercel`: Holds the verified, tested Render & Vercel implementation.
-
-### Option A: Push the migration branch directly (Recommended)
-Open PowerShell or your terminal in `C:\Users\abhin\Downloads\cloud_project-main`:
+Ensure your local repository is synced with your GitHub repository:
 ```bash
-git push -u origin migration/render-vercel
-```
-
-### Option B: Merge into main first, then push
-```bash
-git checkout main
-git merge migration/render-vercel
 git push -u origin main
 ```
 
-*(If you haven't linked your GitHub repository yet, run `git remote add origin https://github.com/<YOUR_USERNAME>/<YOUR_REPO_NAME>.git` first).*
-
 ---
 
-## Step 2: Deploy PostgreSQL Database on Render
+## Step 2: Create Free PostgreSQL Database on Neon (No Credit Card)
 
-1. Open your **Render Dashboard**: [https://dashboard.render.com](https://dashboard.render.com).
-2. Click the blue **+ New** button in the top right, then select **PostgreSQL**.
-3. Fill in the database settings:
+1. Open **Neon**: [https://neon.tech](https://neon.tech).
+2. Click **Sign up** and choose **Continue with GitHub**. (Instant access, no billing verification).
+3. In the project creation modal:
+   - **Project Name:** `commonboard`
+   - **Database Name:** `neondb` (Default)
+   - **Region:** `US East (Ohio)` *(or any region close to your Render service)*
+   - Click **Create project**.
+4. In your project dashboard under **Connection Details**:
+   - Ensure the dropdown shows **Postgres** connection string.
+   - Click the **Copy** button to copy your connection string.
+   - It will look like:
+     ```text
+     postgresql://neondb_owner:npg_xxxx@ep-cool-snowflake-xxxx.us-east-2.aws.neon.tech/neondb?sslmode=require
+     ```
+   - Save this URL string. You will paste it into Render in Step 3.
 
-| Field | Enter this exact value |
-| :--- | :--- |
-| **Name** | `commonboard-db` |
-| **Database** | `commonboard` |
-| **User** | `commonboard_user` |
-| **Region** | `Oregon (US West)` *(or Frankfurt / Singapore if closer to you)* |
-| **PostgreSQL Version** | `16` *(Default)* |
-| **Instance Type** | **Free** ($0/month) |
-
-4. Click the blue **Create Database** button at the bottom.
-5. Wait ~60 seconds until the status shows a green badge: **Available**.
-6. Scroll down to the **Connections** section:
-   - Find the field labeled **Internal Database URL**.
-   - It will look like: `postgres://commonboard_user:password@dpg-xxxx-a:5432/commonboard`
-   - Click the **Copy** button next to it. Save this string for Step 3.
+> [!TIP]
+> The Commonboard backend automatically executes table creation (`CREATE TABLE IF NOT EXISTS boards...`) and indexing upon server startup. You do not need to run manual SQL migrations on Neon.
 
 ---
 
 ## Step 3: Deploy Node.js & WebSocket Backend on Render
 
-1. On the Render Dashboard, click the blue **+ New** button in the top right, then select **Web Service**.
-2. Select **Build and deploy from a Git repository**, then click **Next**.
-3. Find your `commonboard` repository in the list and click **Connect**.
-4. Configure the Web Service:
+1. Open your **Render Dashboard**: [https://dashboard.render.com](https://dashboard.render.com).
+2. Click the blue **+ New** button in the top right, then select **Web Service**.
+3. Select **Build and deploy from a Git repository**, then click **Next**.
+4. Find your `cloud` repository and click **Connect**.
+5. Configure the Web Service:
 
 | Setting | Enter this exact value |
 | :--- | :--- |
 | **Name** | `commonboard-backend` |
-| **Region** | Select the **same region** as your database (e.g. `Oregon`) |
-| **Branch** | `migration/render-vercel` *(or `main` if merged)* |
+| **Region** | Select `Oregon (US West)` or `Ohio (US East)` |
+| **Branch** | `main` |
 | **Root Directory** | Leave blank *(root of repo)* |
 | **Runtime** | `Node` |
 | **Build Command** | `npm install && npm run build -w frontend` |
 | **Start Command** | `node backend/src/server.js` |
 | **Instance Type** | **Free** ($0/month) |
 
-5. Scroll down and expand **Advanced**:
+6. Scroll down and expand **Advanced**:
    - In **Health Check Path**, enter: `/health`
 
-6. Under the **Environment Variables** section, click **Add Environment Variable** for each of the following:
+7. Under the **Environment Variables** section, click **Add Environment Variable** for each of the following:
 
 | Key | Value | Notes |
 | :--- | :--- | :--- |
 | `NODE_ENV` | `production` | Enables production optimizations |
-| `PORT` | `10000` | Render default port |
-| `DATABASE_URL` | *Paste your Internal Database URL from Step 2* | Connects backend to PostgreSQL |
-| `GEMINI_API_KEY` | `<your_gemini_api_key_here>` | Your active Google Gemini API key from AI Studio |
+| `PORT` | `10000` | Render default web service port |
+| `DATABASE_URL` | *Paste your Neon Connection String from Step 2* | Connects backend to Neon PostgreSQL with SSL |
+| `GEMINI_API_KEY` | *Paste your fresh key from Google AI Studio* | Your Gemini API key |
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Stable multi-modal Gemini model |
 
-7. Click the blue **Deploy Web Service** button.
-8. Render will now clone the repo, install dependencies, initialize the database tables, and start the WebSocket server.
-9. When the logs display:
+8. Click the blue **Deploy Web Service** button.
+9. Render will deploy the container, connect to Neon PostgreSQL, initialize the `boards` table, and start the WebSocket server.
+10. When the logs display:
    ```text
    Commonboard server listening on http://0.0.0.0:10000
    ```
-   and the status badge turns green (**Live**), copy your public Web Service URL at the top of the page.
-   - Example URL: `https://commonboard-backend-xxxx.onrender.com`
+   and the status turns green (**Live**), copy your public Web Service URL:
+   - Example: `https://commonboard-backend-xxxx.onrender.com`
 
 ---
 
@@ -121,12 +108,11 @@ git push -u origin main
 
 1. Open your **Vercel Dashboard**: [https://vercel.com/dashboard](https://vercel.com/dashboard).
 2. Click **Add New...** in the top right, then select **Project**.
-3. Under **Import Git Repository**, find your `commonboard` repository and click **Import**.
+3. Under **Import Git Repository**, find your `cloud` repository and click **Import**.
 4. Configure the project:
    - **Project Name:** `commonboard`
-   - **Framework Preset:** `Vite` *(Vercel detects this automatically)*
-   - **Root Directory:** Leave as `./` *(Vercel reads `vercel.json` at root)*
-   - **Build and Output Settings:** Leave default *(Vercel will use `npm run build -w frontend` and output `frontend/dist`)*
+   - **Framework Preset:** `Vite` *(detected automatically)*
+   - **Root Directory:** Leave as `./`
 5. Expand the **Environment Variables** section and add the following two variables:
 
 | Name | Value | Format Example |
@@ -138,8 +124,8 @@ git push -u origin main
 > Make sure `VITE_WEBSOCKET_URL` starts with `wss://` (secure WebSocket), NOT `https://`. Do NOT include a trailing slash `/` at the end of either URL.
 
 6. Click the blue **Deploy** button.
-7. Vercel will build the frontend and deploy it to its global Edge CDN in ~30–45 seconds.
-8. Click **Continue to Dashboard** or click your production URL (e.g. `https://commonboard-xxxx.vercel.app`).
+7. Vercel will build the frontend and deploy it to its Edge CDN in ~30 seconds.
+8. Click your production URL (e.g. `https://commonboard-xxxx.vercel.app`).
 
 ---
 
@@ -149,12 +135,12 @@ Once deployed, perform this 2-minute validation:
 
 1. **Verify Connection:**
    - Open your Vercel URL.
-   - Look at the status indicator in the top right header: it should transition to a pulsating green dot: **connected**.
+   - Look at the status indicator in the top right header: it transitions to a pulsating green dot: **connected**.
 2. **Verify Single-User Drawing & Persistence:**
    - Select **✎ Pen**, pick a color, and draw a shape.
-   - Select **T Text**, type `"Commonboard Live"`, and click the canvas.
+   - Select **T Text**, type `"Neon + Render + Vercel Live"`, and click the canvas.
    - Notice the footer displays: `Saved · revision 1`.
-   - Refresh the page (`F5`): your drawing and text note are completely restored from PostgreSQL!
+   - Refresh the page (`F5`): all strokes and notes are restored directly from Neon PostgreSQL!
 3. **Verify Two-User Real-Time Collaboration:**
    - Click **Copy invite link ↗**.
    - Open an incognito browser window or open the link on your smartphone.
@@ -177,10 +163,10 @@ Once deployed, perform this 2-minute validation:
 - **Cause:** Render's free tier spins down web services after 15 minutes of inactivity (sleep mode).
 - **Fix:** When waking up from sleep, Render takes 30–45 seconds to spin up the container. Wait 30 seconds; the browser will automatically connect without needing a refresh.
 
-### 3. AI Summarization returns "Gemini could not process the board"
+### 3. Database connection fails with self-signed certificate error
+- **Cause:** PostgreSQL client rejecting cloud SSL.
+- **Fix:** Commonboard's `backend/src/store.js` already includes `ssl: { rejectUnauthorized: false }` automatically whenever connecting to `neon.tech` or `sslmode=require`. No code changes needed.
+
+### 4. AI Summarization returns "Gemini could not process the board"
 - **Cause:** `GEMINI_MODEL` is set to an unsupported legacy model.
 - **Fix:** Ensure `GEMINI_MODEL` in Render Environment Variables is set to `gemini-flash-lite-latest`.
-
-### 4. Database connection error on Render
-- **Cause:** Using External Database URL instead of Internal Database URL.
-- **Fix:** In Render Dashboard → Web Service → Environment Variables, verify `DATABASE_URL` is using the **Internal Database URL** from `commonboard-db` (both services should be in the same region, e.g. Oregon).

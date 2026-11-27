@@ -22,12 +22,12 @@ flowchart TD
         PNG["Pure-JS Rasterizer (pngjs)"]
     end
 
-    subgraph Storage["Database (Render Managed PostgreSQL)"]
-        PG[("PostgreSQL Database\n(boards table with JSONB)")]
+    subgraph Storage["Database (Neon Serverless PostgreSQL)"]
+        PG[("Neon PostgreSQL Database\n(boards table with JSONB)")]
     end
 
     subgraph AI["AI Services"]
-        Gemini["Google Gemini API\n(gemini-1.5-flash)"]
+        Gemini["Google Gemini API\n(gemini-flash-lite-latest)"]
     end
 
     BrowserA <-->|WSS: real-time strokes & snapshots| WSS
@@ -49,7 +49,7 @@ flowchart TD
 - **Sub-50ms Real-Time Collaboration:** Native WebSockets provide instantaneous bi-directional updates between simultaneous users without polling.
 - **Isolated Board Rooms:** URL-based room routing (`?board=<id>`) enables unlimited independent workspaces.
 - **Conflict-Free State Synchronization:** Revisions, vector stroke IDs, and epoch tracking prevent lost updates, duplicate strokes, or race conditions during clears.
-- **Persistent Storage:** Render PostgreSQL with JSONB schema preserves board state across browser refreshes, server restarts, and redeployments.
+- **Persistent Storage:** Neon PostgreSQL with JSONB schema preserves board state across browser refreshes, server restarts, and redeployments without requiring a credit card.
 - **State Recovery & Reconnect:** Automatic exponential backoff reconnection with heartbeat watchdog and pending operation queues.
 - **AI Whiteboard Summarization:** Server-side Google Gemini integration converts sketches and notes into structured summaries without exposing API keys.
 - **Zero AWS Lock-In:** 100% free of AWS dependencies (EC2, Lambda, S3, DynamoDB, SAM, Secrets Manager). Deploys seamlessly on Vercel and Render free tiers.
@@ -65,8 +65,8 @@ flowchart TD
 | **Frontend Hosting** | Vercel Edge Network | Global CDN hosting with HTTPS and automatic deployments |
 | **Backend** | Node.js (ESM), Express 4 | REST endpoints (`/health`, `/summarize`) and middleware |
 | **Realtime Engine** | `ws` (Native WebSockets) | Low-latency bi-directional room communication |
-| **Database** | Render PostgreSQL 16+ | Persistent ACID storage with JSONB data types |
-| **AI Vision & Text** | Google Gemini 1.5 Flash | Multi-modal diagram and notes summarization |
+| **Database** | Neon PostgreSQL Free | Serverless ACID storage with JSONB & SSL connection pooling |
+| **AI Vision & Text** | Google Gemini (Flash Lite) | Multi-modal diagram and notes summarization |
 | **Testing** | Node.js Built-in Test Runner | 25 automated unit, integration, and infrastructure tests |
 
 ---
@@ -219,18 +219,21 @@ For complete click-by-click instructions with screenshots and UI details, refer 
 
 ### Quick Deployment Summary:
 
-1. **Deploy Backend on Render:**
-   - Create a free **PostgreSQL Database** named `commonboard-db` on [Render](https://render.com).
+1. **Create Database on Neon (No Credit Card):**
+   - Create a free project on [Neon](https://neon.tech) and copy your PostgreSQL connection string.
+
+2. **Deploy Backend on Render:**
    - Create a free **Web Service** connected to your GitHub repository.
    - Set Build Command: `npm install && npm run build -w frontend`
    - Set Start Command: `node backend/src/server.js`
    - Set Environment Variables:
-     - `DATABASE_URL`: Link to your Render PostgreSQL connection string.
+     - `DATABASE_URL`: Your Neon PostgreSQL connection string.
      - `GEMINI_API_KEY`: Your key from Google AI Studio.
+     - `GEMINI_MODEL`: `gemini-flash-lite-latest`
      - `NODE_ENV`: `production`
    - Copy your deployed backend URL: `https://<your-app>.onrender.com`.
 
-2. **Deploy Frontend on Vercel:**
+3. **Deploy Frontend on Vercel:**
    - Import your GitHub repository into [Vercel](https://vercel.com).
    - Set Framework Preset to **Vite**.
    - Configure Environment Variables:
@@ -284,6 +287,6 @@ node scripts/smoke.mjs
 ## 11. Free-Tier Limitations & Performance
 
 - **Render Free Web Service:** Free instances spin down after 15 minutes of inactivity. The first request after sleep may experience a 30–50 second cold start.
-- **Render Free PostgreSQL:** Includes 1 GB storage and 97 concurrent connections (abundantly sufficient for thousands of boards). Free instances expire after 30 days unless upgraded or recreated.
+- **Neon Free PostgreSQL:** Includes 0.5 GiB persistent storage with automated branch management and connection pooling (no credit card required, never expires on free tier).
 - **Vercel Free Tier:** 100 GB bandwidth / month with instantaneous global Edge CDN caching.
-- **Gemini Free Tier:** 15 requests per minute (RPM) on `gemini-1.5-flash`, guarded by our 15-second per-board cooldown lock.
+- **Gemini Free Tier:** 15 requests per minute (RPM) on `gemini-flash-lite-latest`, guarded by our 15-second per-board cooldown lock.

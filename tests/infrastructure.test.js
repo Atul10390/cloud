@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { parse } from "yaml";
 
-test("Render deployment blueprint (render.yaml) is valid and well-configured", () => {
+test("Render deployment blueprint (render.yaml) is configured for external PostgreSQL (Neon)", () => {
   assert.ok(existsSync("render.yaml"), "render.yaml must exist at repository root");
   const content = readFileSync("render.yaml", "utf8");
   const doc = parse(content);
 
   assert.ok(Array.isArray(doc.services), "render.yaml must define services");
-  assert.ok(Array.isArray(doc.databases), "render.yaml must define databases");
+  // Render-managed PostgreSQL databases block must NOT exist to avoid credit card verification prompts
+  assert.equal(doc.databases, undefined, "databases block must be omitted so credit card verification is never triggered");
 
   const webService = doc.services.find((s) => s.type === "web");
   assert.ok(webService, "Must define a web service");
@@ -19,17 +20,11 @@ test("Render deployment blueprint (render.yaml) is valid and well-configured", (
   assert.equal(webService.healthCheckPath, "/health");
   assert.match(webService.startCommand, /node backend\/src\/server\.js/);
 
-  // Database checks
-  const db = doc.databases.find((d) => d.name === "commonboard-db");
-  assert.ok(db, "Must define commonboard-db PostgreSQL database");
-  assert.equal(db.plan, "free");
-  assert.equal(db.databaseName, "commonboard");
-
   // Env vars checks
   const envVars = webService.envVars;
   const dbUrl = envVars.find((e) => e.key === "DATABASE_URL");
-  assert.ok(dbUrl, "Must configure DATABASE_URL fromDatabase");
-  assert.equal(dbUrl.fromDatabase.name, "commonboard-db");
+  assert.ok(dbUrl, "Must configure DATABASE_URL environment secret");
+  assert.equal(dbUrl.sync, false, "DATABASE_URL must be a manual secret provided by Neon PostgreSQL");
 
   const geminiKey = envVars.find((e) => e.key === "GEMINI_API_KEY");
   assert.ok(geminiKey, "Must configure GEMINI_API_KEY placeholder");

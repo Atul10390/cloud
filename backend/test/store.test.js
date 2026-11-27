@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createStore, rowToBoard } from "../src/store.js";
+import { createStore, rowToBoard, createPool } from "../src/store.js";
 import { emptyBoard } from "../src/domain.js";
+
+test("createPool configures SSL automatically for neon.tech connection strings", () => {
+  const pool = createPool("postgresql://user:pass@ep-cool-snowflake-12345.us-east-2.aws.neon.tech/neondb?sslmode=require");
+  assert.ok(pool, "Pool must be created");
+  assert.deepEqual(pool.options.ssl, { rejectUnauthorized: false });
+});
 
 test("rowToBoard maps SQL columns to domain board attributes correctly", () => {
   const row = {

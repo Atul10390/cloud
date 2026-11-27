@@ -35,7 +35,9 @@ export function createPool(connectionString = process.env.DATABASE_URL) {
     return null;
   }
   const isSsl =
+    connectionString.includes("neon.tech") ||
     connectionString.includes("render.com") ||
+    connectionString.includes("sslmode=require") ||
     process.env.PGSSLMODE === "require" ||
     process.env.NODE_ENV === "production";
 
@@ -44,7 +46,7 @@ export function createPool(connectionString = process.env.DATABASE_URL) {
     ssl: isSsl ? { rejectUnauthorized: false } : false,
     max: 10,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: 10000,
   });
 }
 

@@ -43,7 +43,7 @@ Most online collaboration tools either require expensive paid licenses, enforce 
          | 5. ACID Transaction (SELECT ... FOR UPDATE)| 6. Persistent Board State
          v                                           |
 +-------------------------------------------------------------+
-|             RENDER POSTGRESQL DATABASE (v16)                |
+|             NEON SERVERLESS POSTGRESQL (v16)                |
 |  - Table: boards                                            |
 |  - Columns: board_id (PK), elements (JSONB), revision, epoch|
 +-------------------------------------------------------------+
@@ -52,7 +52,7 @@ Most online collaboration tools either require expensive paid licenses, enforce 
          v
 +-------------------------------------------------------------+
 |                    GOOGLE GEMINI API                        |
-|  Model: gemini-1.5-flash (Multi-modal content generation)   |
+|  Model: gemini-flash-lite-latest (Multi-modal content)      |
 +-------------------------------------------------------------+
 ```
 
@@ -66,7 +66,7 @@ During the architectural evaluation, two options were considered:
 2. **Option B — Decoupled Vercel + Render (Selected Architecture):**
    - **Frontend on Vercel:** Static single-page application built with React and Vite. Deployed globally on Vercel's Edge CDN, ensuring instant page load times and zero server compute cost for frontend assets.
    - **Backend on Render:** A continuous, long-running Node.js process with a native WebSocket server (`ws`). It maintains persistent TCP socket connections, manages in-memory rooms with sub-millisecond dispatching, and interacts directly with PostgreSQL.
-   - **Database on Render:** Managed PostgreSQL with ACID transactions, JSONB document storage, and row-level locking.
+   - **Database on Neon:** Free serverless PostgreSQL with ACID transactions, JSONB document storage, SSL connection pooling, and row-level locking (requires zero credit card verification).
 
 ---
 
