@@ -1,166 +1,186 @@
-# Commonboard — Beginner's Cloud Deployment Guide
+# Commonboard — Complete Step-by-Step Cloud Deployment Guide
 
-This guide provides **exact, click-by-click instructions** to deploy your Commonboard application to **Render** and **Vercel** completely free of charge. No prior cloud experience is required.
-
----
-
-## Prerequisites (Accounts Needed)
-
-Before beginning, ensure you have free accounts on:
-1. **GitHub** — [https://github.com](https://github.com)
-2. **Render** — [https://render.com](https://render.com) (Sign in using your GitHub account)
-3. **Vercel** — [https://vercel.com](https://vercel.com) (Sign in using your GitHub account)
-4. **Google AI Studio** — [https://aistudio.google.com](https://aistudio.google.com) (For a free Gemini API key)
+This guide provides **foolproof, click-by-click instructions** to deploy Commonboard to **Render** (Backend & Database) and **Vercel** (Frontend) completely on their free tiers.
 
 ---
 
-## Phase 1: Get a Free Google Gemini API Key
-
-1. Go to [https://aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey).
-2. Click **Create API key**.
-3. Select an existing Google Cloud project or click **Create API key in new project**.
-4. Copy the generated key (it looks like `AIzaSy...`). Save it in a safe note. You will use this in Render.
-
----
-
-## Phase 2: Push Your Project to GitHub
-
-1. Open your terminal in the `cloud_project-main` folder.
-2. Ensure you are on the migration branch or main branch:
-   ```bash
-   git status
-   ```
-3. If you have not created your GitHub repository yet:
-   - Go to [https://github.com/new](https://github.com/new).
-   - Enter Repository Name: `commonboard`.
-   - Set it to **Public**.
-   - Click **Create repository**.
-4. Link and push your repository:
-   ```bash
-   git remote add origin https://github.com/<YOUR_GITHUB_USERNAME>/commonboard.git
-   git branch -M main
-   git push -u origin main
-   ```
+## 📋 Table of Contents
+1. [Required Free Accounts](#1-required-free-accounts)
+2. [Step 1: Push Code to Your GitHub Fork](#step-1-push-code-to-your-github-fork)
+3. [Step 2: Deploy PostgreSQL Database on Render](#step-2-deploy-postgresql-database-on-render)
+4. [Step 3: Deploy Node.js & WebSocket Backend on Render](#step-3-deploy-nodejs--websocket-backend-on-render)
+5. [Step 4: Deploy React Frontend on Vercel](#step-4-deploy-react-frontend-on-vercel)
+6. [Step 5: End-to-End Live Verification](#step-5-end-to-end-live-verification)
+7. [Troubleshooting & Common Pitfalls](#troubleshooting--common-pitfalls)
 
 ---
 
-## Phase 3: Deploy PostgreSQL Database on Render
+## 1. Required Free Accounts
 
-1. Log into your **Render Dashboard** at [https://dashboard.render.com](https://dashboard.render.com).
-2. In the top right corner, click **+ New**, then select **PostgreSQL**.
-3. Fill in the following details:
-   - **Name:** `commonboard-db`
-   - **Database:** `commonboard`
-   - **User:** `commonboard_user`
-   - **Region:** `Oregon (US West)` (or any region closest to you)
-   - **PostgreSQL Version:** `16` (Default)
-   - **Instance Type:** Select **Free** ($0 / month).
+Ensure you have free accounts on the following platforms:
+- **GitHub**: [https://github.com](https://github.com)
+- **Render**: [https://render.com](https://render.com) *(Click "Sign in with GitHub")*
+- **Vercel**: [https://vercel.com](https://vercel.com) *(Click "Sign in with GitHub")*
+- **Google AI Studio**: [https://aistudio.google.com](https://aistudio.google.com) *(For Gemini AI Key)*
+
+> [!NOTE]
+> All chosen tiers are **100% Free** ($0 / month). No credit card is required on Render or Vercel for these services.
+
+---
+
+## Step 1: Push Code to Your GitHub Fork
+
+Your local repository has two branches:
+- `main`: Holds the original untouched AWS implementation.
+- `migration/render-vercel`: Holds the verified, tested Render & Vercel implementation.
+
+### Option A: Push the migration branch directly (Recommended)
+Open PowerShell or your terminal in `C:\Users\abhin\Downloads\cloud_project-main`:
+```bash
+git push -u origin migration/render-vercel
+```
+
+### Option B: Merge into main first, then push
+```bash
+git checkout main
+git merge migration/render-vercel
+git push -u origin main
+```
+
+*(If you haven't linked your GitHub repository yet, run `git remote add origin https://github.com/<YOUR_USERNAME>/<YOUR_REPO_NAME>.git` first).*
+
+---
+
+## Step 2: Deploy PostgreSQL Database on Render
+
+1. Open your **Render Dashboard**: [https://dashboard.render.com](https://dashboard.render.com).
+2. Click the blue **+ New** button in the top right, then select **PostgreSQL**.
+3. Fill in the database settings:
+
+| Field | Enter this exact value |
+| :--- | :--- |
+| **Name** | `commonboard-db` |
+| **Database** | `commonboard` |
+| **User** | `commonboard_user` |
+| **Region** | `Oregon (US West)` *(or Frankfurt / Singapore if closer to you)* |
+| **PostgreSQL Version** | `16` *(Default)* |
+| **Instance Type** | **Free** ($0/month) |
+
 4. Click the blue **Create Database** button at the bottom.
-5. Wait about 60–90 seconds while Render provisions the database.
-6. Once the status shows **Available**, scroll down to the **Connections** section:
-   - Find **Internal Database URL** (e.g. `postgres://commonboard_user:xxx@dpg-xxx/commonboard`).
-   - Copy this URL.
+5. Wait ~60 seconds until the status shows a green badge: **Available**.
+6. Scroll down to the **Connections** section:
+   - Find the field labeled **Internal Database URL**.
+   - It will look like: `postgres://commonboard_user:password@dpg-xxxx-a:5432/commonboard`
+   - Click the **Copy** button next to it. Save this string for Step 3.
 
 ---
 
-## Phase 4: Deploy the Node.js Backend on Render
+## Step 3: Deploy Node.js & WebSocket Backend on Render
 
-1. On the Render Dashboard, click **+ New** in the top right corner, then select **Web Service**.
+1. On the Render Dashboard, click the blue **+ New** button in the top right, then select **Web Service**.
 2. Select **Build and deploy from a Git repository**, then click **Next**.
-3. Locate your `commonboard` repository and click **Connect**.
-4. Configure the Web Service settings:
-   - **Name:** `commonboard-backend`
-   - **Region:** Select the **same region** as your database (e.g., `Oregon (US West)`).
-   - **Branch:** `main` (or `migration/render-vercel`)
-   - **Root Directory:** Leave empty (default)
-   - **Runtime:** `Node`
-   - **Build Command:**
-     ```bash
-     npm install && npm run build -w frontend
-     ```
-   - **Start Command:**
-     ```bash
-     node backend/src/server.js
-     ```
-   - **Instance Type:** Select **Free** ($0 / month).
+3. Find your `commonboard` repository in the list and click **Connect**.
+4. Configure the Web Service:
+
+| Setting | Enter this exact value |
+| :--- | :--- |
+| **Name** | `commonboard-backend` |
+| **Region** | Select the **same region** as your database (e.g. `Oregon`) |
+| **Branch** | `migration/render-vercel` *(or `main` if merged)* |
+| **Root Directory** | Leave blank *(root of repo)* |
+| **Runtime** | `Node` |
+| **Build Command** | `npm install && npm run build -w frontend` |
+| **Start Command** | `node backend/src/server.js` |
+| **Instance Type** | **Free** ($0/month) |
+
 5. Scroll down and expand **Advanced**:
    - In **Health Check Path**, enter: `/health`
-6. Click **Add Environment Variable** under the **Environment Variables** section and add the following:
-   - Key: `NODE_ENV`  
-     Value: `production`
-   - Key: `DATABASE_URL`  
-     Value: Paste the **Internal Database URL** copied from Phase 3.
-   - Key: `GEMINI_API_KEY`  
-     Value: Paste your **Google Gemini API Key** from Phase 1.
-   - Key: `GEMINI_MODEL`  
-     Value: `gemini-1.5-flash`
-   - Key: `PORT`  
-     Value: `10000`
+
+6. Under the **Environment Variables** section, click **Add Environment Variable** for each of the following:
+
+| Key | Value | Notes |
+| :--- | :--- | :--- |
+| `NODE_ENV` | `production` | Enables production optimizations |
+| `PORT` | `10000` | Render default port |
+| `DATABASE_URL` | *Paste your Internal Database URL from Step 2* | Connects backend to PostgreSQL |
+| `GEMINI_API_KEY` | `<your_gemini_api_key_here>` | Your active Google Gemini API key from AI Studio |
+| `GEMINI_MODEL` | `gemini-flash-lite-latest` | Stable multi-modal Gemini model |
+
 7. Click the blue **Deploy Web Service** button.
-8. Render will now clone your repository, install dependencies, run database initialization, and start the WebSocket and Express server.
-9. When the logs display `Commonboard server listening on http://0.0.0.0:10000` and the status badge turns green (**Live**), copy your public Web Service URL from the top of the page.
-   - Example: `https://commonboard-backend-xxxx.onrender.com`
+8. Render will now clone the repo, install dependencies, initialize the database tables, and start the WebSocket server.
+9. When the logs display:
+   ```text
+   Commonboard server listening on http://0.0.0.0:10000
+   ```
+   and the status badge turns green (**Live**), copy your public Web Service URL at the top of the page.
+   - Example URL: `https://commonboard-backend-xxxx.onrender.com`
 
 ---
 
-## Phase 5: Deploy the React Frontend on Vercel
+## Step 4: Deploy React Frontend on Vercel
 
-1. Log into your **Vercel Dashboard** at [https://vercel.com/dashboard](https://vercel.com/dashboard).
-2. Click **Add New...** → **Project**.
+1. Open your **Vercel Dashboard**: [https://vercel.com/dashboard](https://vercel.com/dashboard).
+2. Click **Add New...** in the top right, then select **Project**.
 3. Under **Import Git Repository**, find your `commonboard` repository and click **Import**.
-4. Configure the project settings:
+4. Configure the project:
    - **Project Name:** `commonboard`
-   - **Framework Preset:** Select **Vite** (Vercel typically detects this automatically).
-   - **Root Directory:** Click Edit, type `frontend`, and click Continue (or keep root if deploying via root `vercel.json`).
-   - If Root Directory is `frontend`:
-     - **Build Command:** `vite build`
-     - **Output Directory:** `dist`
-   - If Root Directory is `.`:
-     - **Build Command:** `npm run build -w frontend`
-     - **Output Directory:** `frontend/dist`
-5. Expand the **Environment Variables** section and add the two frontend variables:
-   - **Name:** `VITE_WEBSOCKET_URL`  
-     **Value:** Replace `https://` with `wss://` in your Render backend URL:  
-     `wss://commonboard-backend-xxxx.onrender.com`
-   - **Name:** `VITE_API_URL`  
-     **Value:** Your Render backend URL with `https://`:  
-     `https://commonboard-backend-xxxx.onrender.com`
+   - **Framework Preset:** `Vite` *(Vercel detects this automatically)*
+   - **Root Directory:** Leave as `./` *(Vercel reads `vercel.json` at root)*
+   - **Build and Output Settings:** Leave default *(Vercel will use `npm run build -w frontend` and output `frontend/dist`)*
+5. Expand the **Environment Variables** section and add the following two variables:
+
+| Name | Value | Format Example |
+| :--- | :--- | :--- |
+| `VITE_WEBSOCKET_URL` | `wss://<YOUR-RENDER-BACKEND-URL>` | `wss://commonboard-backend-xxxx.onrender.com` *(MUST start with `wss://`)* |
+| `VITE_API_URL` | `https://<YOUR-RENDER-BACKEND-URL>` | `https://commonboard-backend-xxxx.onrender.com` *(MUST start with `https://`)* |
+
+> [!IMPORTANT]
+> Make sure `VITE_WEBSOCKET_URL` starts with `wss://` (secure WebSocket), NOT `https://`. Do NOT include a trailing slash `/` at the end of either URL.
+
 6. Click the blue **Deploy** button.
-7. Wait 30–60 seconds. Vercel will build the frontend assets and deploy them globally to its Edge CDN.
-8. Click **Continue to Dashboard** or click your deployment preview URL (e.g., `https://commonboard-xxxx.vercel.app`).
+7. Vercel will build the frontend and deploy it to its global Edge CDN in ~30–45 seconds.
+8. Click **Continue to Dashboard** or click your production URL (e.g. `https://commonboard-xxxx.vercel.app`).
 
 ---
 
-## Phase 6: Verify Live Deployment
+## Step 5: End-to-End Live Verification
 
-1. Open your live Vercel URL in your browser.
-2. Verify the top right status indicator:
-   - It should transition from **connecting** to **connected** (with a green pulsating dot).
-3. **Test One User:**
-   - Draw with the pen, change colors, adjust size.
-   - Click the canvas to place a text note.
-   - Confirm the footer displays *"Saved · revision 1"*.
-   - Refresh the page: your drawings and notes remain intact!
-4. **Test Real-Time Collaboration:**
+Once deployed, perform this 2-minute validation:
+
+1. **Verify Connection:**
+   - Open your Vercel URL.
+   - Look at the status indicator in the top right header: it should transition to a pulsating green dot: **connected**.
+2. **Verify Single-User Drawing & Persistence:**
+   - Select **✎ Pen**, pick a color, and draw a shape.
+   - Select **T Text**, type `"Commonboard Live"`, and click the canvas.
+   - Notice the footer displays: `Saved · revision 1`.
+   - Refresh the page (`F5`): your drawing and text note are completely restored from PostgreSQL!
+3. **Verify Two-User Real-Time Collaboration:**
    - Click **Copy invite link ↗**.
-   - Open an incognito window or open the link on your mobile phone.
-   - Draw in one window: watch it appear immediately in the other window in real-time!
-5. **Test AI Summarization:**
-   - Click **✧ Summarize board**.
-   - Within 2–4 seconds, Google Gemini returns a structured summary in the right sidebar.
+   - Open an incognito browser window or open the link on your smartphone.
+   - Draw in Window 1: it appears in Window 2 in real time with sub-50ms latency!
+4. **Verify AI Whiteboard Summarization:**
+   - Click the purple **✧ Summarize board** button on the right sidebar.
+   - Within 2–4 seconds, Google Gemini returns a structured summary of your notes and sketches.
+5. **Verify Clear Board:**
+   - Click **Clear**, confirm the modal. Both windows clear simultaneously with a new epoch.
 
 ---
 
-## Troubleshooting Common Issues
+## 🛠️ Troubleshooting & Common Pitfalls
 
 ### 1. Connection status says "Setup required"
-- **Cause:** `VITE_WEBSOCKET_URL` is missing or contains default placeholders.
-- **Fix:** In your Vercel project settings → **Environment Variables**, ensure `VITE_WEBSOCKET_URL` is set to `wss://your-backend.onrender.com`. Then trigger a redeploy from **Deployments** → **Redeploy**.
+- **Cause:** `VITE_WEBSOCKET_URL` was not set in Vercel environment variables, or still contains default placeholders.
+- **Fix:** Go to Vercel Dashboard → Project Settings → **Environment Variables**. Ensure `VITE_WEBSOCKET_URL` is set to `wss://your-backend.onrender.com`. Then go to **Deployments** → click the three dots `...` on the latest deployment → **Redeploy**.
 
-### 2. Connection status says "reconnecting" on first load
-- **Cause:** Render free-tier services spin down after 15 minutes of inactivity (sleep mode).
-- **Fix:** Wait 30–45 seconds for Render to wake up the backend. Once active, the client automatically reconnects without needing a page refresh.
+### 2. Connection status stays on "reconnecting" on first visit
+- **Cause:** Render's free tier spins down web services after 15 minutes of inactivity (sleep mode).
+- **Fix:** When waking up from sleep, Render takes 30–45 seconds to spin up the container. Wait 30 seconds; the browser will automatically connect without needing a refresh.
 
-### 3. Summarization returns "Gemini API key is not configured"
-- **Cause:** `GEMINI_API_KEY` was not added in Render environment variables.
-- **Fix:** Open Render Dashboard → Web Service → **Environment**, add `GEMINI_API_KEY`, and click **Save Changes**. Render will automatically restart the service.
+### 3. AI Summarization returns "Gemini could not process the board"
+- **Cause:** `GEMINI_MODEL` is set to an unsupported legacy model.
+- **Fix:** Ensure `GEMINI_MODEL` in Render Environment Variables is set to `gemini-flash-lite-latest`.
+
+### 4. Database connection error on Render
+- **Cause:** Using External Database URL instead of Internal Database URL.
+- **Fix:** In Render Dashboard → Web Service → Environment Variables, verify `DATABASE_URL` is using the **Internal Database URL** from `commonboard-db` (both services should be in the same region, e.g. Oregon).
