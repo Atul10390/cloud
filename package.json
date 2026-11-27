@@ -9,18 +9,17 @@
   ],
   "scripts": {
     "dev": "npm run dev -w frontend",
-    "build": "npm run build -w frontend && node scripts/build-backend.mjs",
+    "dev:backend": "npm run dev -w backend",
+    "start": "npm run start -w backend",
+    "build": "npm run build -w frontend",
     "test": "node --test backend/test/*.test.js tests/*.test.js",
-    "check": "npm test && npm run build",
-    "deploy": "bash scripts/deploy.sh",
-    "format": "prettier --write \"frontend/src/**/*.{js,jsx,css}\" \"backend/**/*.js\" \"scripts/*.mjs\" \"tests/*.js\" \"*.json\" \"frontend/*.json\" \"backend/*.json\" frontend/index.html"
+    "check": "npm test && npm run build"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0",
     "prettier": "^3.10.1",
     "yaml": "^2.8.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=20"
   }
 }

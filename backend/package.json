@@ -3,11 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.900.0",
-    "@aws-sdk/lib-dynamodb": "^3.900.0",
-    "@aws-sdk/client-apigatewaymanagementapi": "^3.900.0",
-    "@aws-sdk/client-secrets-manager": "^3.900.0",
-    "pngjs": "^7.0.0"
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "pg": "^8.13.3",
+    "pngjs": "^7.0.0",
+    "ws": "^8.18.0"
   }
 }

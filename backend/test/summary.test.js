@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { summaryHandler } from "../src/summary.js";
 import { PNG } from "pngjs";
 import { boardPng } from "../src/raster.js";
+
 process.env.GEMINI_MODEL = "test-model";
 process.env.ALLOWED_ORIGINS = "https://board.example";
+
 const elements = [
   {
     id: "stroke-123456",
@@ -26,31 +28,31 @@ const elements = [
     color: "#000000",
   },
 ];
+
 const event = {
   headers: { origin: "https://board.example" },
   body: JSON.stringify({ boardId: "room-123" }),
 };
+
 function fixture(overrides = {}) {
-  let secretsRead = 0;
   const calls = [];
+  const savedSummaries = [];
+  const store = {
+    getBoard: async () => ({ elements, revision: 2 }),
+    claimSummary: async () => {},
+    saveSummary: async (id, rev, summary) => {
+      savedSummaries.push({ id, rev, summary });
+    },
+    ...overrides.store,
+  };
+
   return {
     calls,
-    get reads() {
-      return secretsRead;
-    },
+    savedSummaries,
     handler: summaryHandler({
-      store: {
-        getBoard: async () => ({ elements, revision: 2 }),
-        claimSummary: async () => {},
-      },
-      secrets: {
-        send: async () => {
-          secretsRead++;
-          return {
-            SecretString: JSON.stringify({ apiKey: "unit-test-only-key" }),
-          };
-        },
-      },
+      store,
+      apiKey: "unit-test-only-key",
+      model: "test-model",
       fetcher: async (url, options) => {
         calls.push({ url, options });
         return {
@@ -66,22 +68,27 @@ function fixture(overrides = {}) {
     }),
   };
 }
+
 test("summary reads secret server-side and sends persisted notes and PNG to Gemini", async () => {
   const f = fixture();
   const result = await f.handler(event);
   assert.equal(result.statusCode, 200);
-  assert.equal(JSON.parse(result.body).summary, "Ship the project Friday.");
+  const body = JSON.parse(result.body);
+  assert.equal(body.summary, "Ship the project Friday.");
   assert.equal(
     result.headers["Access-Control-Allow-Origin"],
     "https://board.example",
   );
+  assert.equal(f.savedSummaries.length, 1);
+  assert.equal(f.savedSummaries[0].summary, "Ship the project Friday.");
+
   const data = JSON.parse(f.calls[0].options.body);
   assert.match(data.contents[0].parts[0].text, /Ship Friday/);
   assert.equal(data.contents[0].parts[1].inlineData.mimeType, "image/png");
   assert.ok(!result.body.includes("unit-test-only-key"));
-  await f.handler(event);
-  assert.equal(f.reads, 1);
+  assert.equal(f.calls[0].options.headers["x-goog-api-key"], "unit-test-only-key");
 });
+
 test("summary rejects unexpected origins and invalid payloads", async () => {
   const f = fixture();
   assert.equal(
@@ -99,19 +106,23 @@ test("summary rejects unexpected origins and invalid payloads", async () => {
   );
   assert.equal(f.calls.length, 0);
 });
+
 test("empty boards skip Gemini calls", async () => {
   const f = fixture({ store: { getBoard: async () => ({ elements: [] }) } });
   assert.equal((await f.handler(event)).statusCode, 400);
   assert.equal(f.calls.length, 0);
 });
+
 test("Gemini errors and missing output produce useful failures", async () => {
-  const f = fixture({ fetcher: async () => ({ ok: false, status: 429 }) });
-  assert.equal((await f.handler(event)).statusCode, 502);
+  const f = fixture({ fetcher: async () => ({ ok: false, status: 429, text: async () => "rate limit" }) });
+  assert.equal((await f.handler(event)).statusCode, 429);
+
   const g = fixture({
     fetcher: async () => ({ ok: true, json: async () => ({ candidates: [] }) }),
   });
   assert.equal((await g.handler(event)).statusCode, 502);
 });
+
 test("raster produces an actual PNG and eraser restores white pixels", () => {
   const png = PNG.sync.read(Buffer.from(boardPng(elements), "base64"));
   assert.equal(png.width, 720);

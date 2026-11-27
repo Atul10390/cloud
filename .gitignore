@@ -1,14 +1,33 @@
+# Dependencies
 node_modules/
+
+# Production build artifacts
+dist/
 frontend/dist/
-.aws-sam/
+
+# Environment files and credentials
 .env
 .env.*
+.env.local
+frontend/.env.local
 !.env.example
 !**/.env.example
+
+# Deployment caches
+.vercel/
+.render/
+.aws-sam/
+
+# OS and editor files
 .DS_Store
+Thumbs.db
 *.log
+npm-debug.log*
+
+# Test coverage and scratch artifacts
 coverage/
 artifacts/
 
+# Python cache (if any)
 __pycache__/
 *.pyc

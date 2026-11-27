@@ -1,65 +1,91 @@
-import {
-  SecretsManagerClient,
-  GetSecretValueCommand,
-} from "@aws-sdk/client-secrets-manager";
 import { createStore } from "./store.js";
-import { AppError, boardId, parseBody } from "./domain.js";
+import { AppError, boardId } from "./domain.js";
 import { boardPng } from "./raster.js";
+
 export function summaryHandler({
   store = createStore(),
-  secrets = new SecretsManagerClient({}),
   fetcher = fetch,
+  apiKey = process.env.GEMINI_API_KEY,
+  model = process.env.GEMINI_MODEL || "gemini-1.5-flash",
 } = {}) {
-  let cached;
-  return async (event) => {
-    const origin = event.headers?.origin || event.headers?.Origin;
+  return async (reqOrEvent, res) => {
+    // Supports both Express (req, res) and event-based handlers
+    const isExpress = Boolean(res && typeof res.status === "function");
+    const rawBody = isExpress ? reqOrEvent.body : reqOrEvent.body;
+    const origin = isExpress
+      ? reqOrEvent.headers?.origin || reqOrEvent.headers?.Origin
+      : reqOrEvent.headers?.origin || reqOrEvent.headers?.Origin;
+
     const allowed = (process.env.ALLOWED_ORIGINS || "")
       .split(",")
+      .map((s) => s.trim())
       .filter(Boolean);
-    const headers = { "Content-Type": "application/json", Vary: "Origin" };
-    if (allowed.includes(origin))
-      headers["Access-Control-Allow-Origin"] = origin;
-    try {
-      if (origin && !allowed.includes(origin))
-        throw new AppError("Origin is not allowed.", 403);
-      if (Buffer.byteLength(event.body || "") > 1024)
-        throw new AppError("Request too large.", 413);
-      const id = boardId(parseBody(event).boardId),
-        board = await store.getBoard(id);
-      if (!board.elements.length)
-        throw new AppError("Add something to the board before summarizing.");
-      await store.claimSummary(id);
-      if (!cached || cached.expires < Date.now()) {
-        const result = await secrets.send(
-          new GetSecretValueCommand({
-            SecretId: process.env.GEMINI_SECRET_ARN,
-          }),
-        );
-        let key;
-        try {
-          key = JSON.parse(result.SecretString).apiKey;
-        } catch {
-          throw new Error("Invalid secret format");
-        }
-        if (typeof key !== "string" || key.length < 10)
-          throw new Error("Missing Gemini credential");
-        cached = { key, expires: Date.now() + 300000 };
+
+    const corsHeaders = {
+      "Content-Type": "application/json",
+      Vary: "Origin",
+    };
+
+    if (origin) {
+      if (allowed.length === 0 || allowed.includes(origin) || allowed.includes("*")) {
+        corsHeaders["Access-Control-Allow-Origin"] = origin;
       }
-      const model = process.env.GEMINI_MODEL;
-      if (!model || !/^[a-zA-Z0-9.-]+$/.test(model))
-        throw new Error("Invalid Gemini model configuration");
+    }
+
+    try {
+      if (
+        allowed.length > 0 &&
+        origin &&
+        !allowed.includes(origin) &&
+        !allowed.includes("*")
+      ) {
+        throw new AppError("Origin is not allowed.", 403);
+      }
+
+      let body;
+      try {
+        body =
+          typeof rawBody === "string"
+            ? JSON.parse(rawBody || "{}")
+            : rawBody || {};
+      } catch {
+        throw new AppError("Invalid JSON request.", 400);
+      }
+      const id = boardId(body?.boardId);
+
+      const board = await store.getBoard(id);
+      if (!board.elements.length) {
+        throw new AppError("Add something to the board before summarizing.", 400);
+      }
+
+      await store.claimSummary(id);
+
+      const activeKey = apiKey || process.env.GEMINI_API_KEY;
+      if (!activeKey || typeof activeKey !== "string" || activeKey.trim().length < 10) {
+        throw new AppError(
+          "Gemini API key is not configured. Set GEMINI_API_KEY in environment variables.",
+          503,
+        );
+      }
+
+      const activeModel = model || process.env.GEMINI_MODEL || "gemini-1.5-flash";
+      if (!/^[a-zA-Z0-9.-]+$/.test(activeModel)) {
+        throw new AppError("Invalid Gemini model configuration.", 500);
+      }
+
       const notes = board.elements
         .filter((e) => e.tool === "text")
         .map(({ text, x, y }) => ({ text, x, y }));
+
       const response = await fetcher(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "x-goog-api-key": cached.key,
+            "x-goog-api-key": activeKey.trim(),
           },
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(25000),
           body: JSON.stringify({
             systemInstruction: {
               parts: [
@@ -86,49 +112,88 @@ export function summaryHandler({
           }),
         },
       );
+
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) cached = null;
+        const errorText = await response.text().catch(() => "");
+        console.error("gemini_upstream_error", {
+          status: response.status,
+          error: errorText,
+        });
+        if (response.status === 401 || response.status === 403) {
+          throw new AppError(
+            "Gemini authentication failed. Verify GEMINI_API_KEY.",
+            502,
+          );
+        }
+        if (response.status === 429) {
+          throw new AppError(
+            "Gemini rate limit exceeded. Please wait a moment and retry.",
+            429,
+          );
+        }
         throw new AppError(
-          "Gemini could not process the board. Check the configured model, key and quota, then retry.",
+          "Gemini could not process the board. Check model configuration and quota, then retry.",
           502,
         );
       }
+
       const data = await response.json();
-      const summary = data.candidates?.[0]?.content?.parts
+      const summaryText = data.candidates?.[0]?.content?.parts
         ?.filter((p) => !p.thought)
         .map((p) => p.text || "")
         .join("\n")
         .trim();
-      if (!summary)
+
+      if (!summaryText) {
         throw new AppError(
-          "Gemini returned no summary. Try adding clearer notes.",
+          "Gemini returned no summary. Try adding clearer notes or sketches.",
           502,
         );
+      }
+
+      // Persist the summary in the database with the board revision
+      await store.saveSummary(id, board.revision, summaryText);
+
+      const payload = {
+        boardId: id,
+        revision: board.revision,
+        summary: summaryText,
+      };
+
+      if (isExpress) {
+        res.set(corsHeaders);
+        return res.status(200).json(payload);
+      }
+
       return {
         statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          boardId: id,
-          revision: board.revision,
-          summary,
-        }),
+        headers: corsHeaders,
+        body: JSON.stringify(payload),
       };
     } catch (err) {
-      console.error("summary_failed", {
-        name: err.name,
-        requestId: event.requestContext?.requestId,
+      console.error("summary_error", {
+        message: err.message,
+        status: err.status,
       });
+
+      const statusCode = err instanceof AppError ? err.status : 500;
+      const errorMsg =
+        err instanceof AppError
+          ? err.message
+          : "Summary service unavailable. Please retry shortly.";
+
+      if (isExpress) {
+        res.set(corsHeaders);
+        return res.status(statusCode).json({ error: errorMsg });
+      }
+
       return {
-        statusCode: err instanceof AppError ? err.status : 500,
-        headers,
-        body: JSON.stringify({
-          error:
-            err instanceof AppError
-              ? err.message
-              : "Summary service unavailable. Please retry shortly.",
-        }),
+        statusCode,
+        headers: corsHeaders,
+        body: JSON.stringify({ error: errorMsg }),
       };
     }
   };
 }
+
 export const handler = summaryHandler();

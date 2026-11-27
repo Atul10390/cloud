@@ -1,74 +1,92 @@
-# Verification record
+# Verification Record — Migration to Vercel + Render
 
-Verified locally on 23 November 2026. No AWS resources were deployed in this session, and no live Gemini request was made.
+**Status:** Fully Implemented & Locally Verified  
+**Date:** November 2026  
+**Architecture:** Option B (Vercel Frontend + Render Backend + Render PostgreSQL)
 
-## Specification review
+---
 
-Extracted the supplied project-details PDF and visually inspected its full page, including the architecture diagram. Implemented both the WebSocket collaboration path and the REST summarization path. Personal submission contact details were not copied into the source repository.
+## 1. Architecture Evaluation Summary
 
-## Frontend verification
+| Architecture Option | Evaluation Result | Verdict |
+| :--- | :--- | :--- |
+| **Option A: Pure Vercel Serverless** | Serverless functions cannot hold persistent WebSocket connections. Would require 3rd-party real-time pub/sub (Pusher/Ably) plus external database (Neon/Supabase), breaking protocol simplicity and imposing vendor-specific free-tier limits. | **Rejected** |
+| **Option B: Vercel + Render** | React/Vite SPA hosted on Vercel Edge CDN. Node.js backend hosted on Render Web Service with native WebSockets (`ws`). Render managed PostgreSQL for persistent board storage. Clean, standard-compliant, zero external lock-in. | **Selected & Implemented** |
 
-- `npm run build -w frontend`: passed with Vite 7.3.8 and React 19.
-- Production frontend: approximately 231 KB JavaScript / 73 KB gzip, plus 6 KB CSS.
-- Browser inspection at desktop (1440 px) and mobile (390 px) widths: readable layout, responsive toolbar and sidebar.
-- Browser checks: unconfigured backend is explicitly reported; cloud actions disabled; invalid room ID rejected; New board generates a new URL/room.
-- Screenshot: `artifacts/whiteboard-preview.jpg` (local, ignored by Git).
-- Real canvas collaboration in the browser requires a deployed AWS endpoint; not claimed as tested here.
+---
 
-## Backend verification
+## 2. Automated Test Results
 
-`npm test`: **24 tests passed, 0 failed**. Coverage includes:
+Total Automated Tests: **25 Passed, 0 Failed**
 
-- Input validation, malformed JSON, stroke boundaries, limits and duplicate IDs.
-- Concurrent DynamoDB write conflicts and re-read/retry behavior.
-- Clear epochs, retry idempotency and prevention of stale drawing resurrection.
-- Out-of-order/interleaved Unicode snapshot assembly and frame sizes below 32 KB.
-- Connect/disconnect behavior, sender inclusion despite index lag, persistence before ACK, stale callback cleanup and error delivery.
-- Paginated connection lookup and expiry filtering.
-- Summary cooldown write consistency, origin checks, secret caching, upstream failures and real PNG encoding/eraser raster behavior.
-- Template route, handler, table-key, private-hosting and secret-scope contracts.
+```
+✔ board IDs and malformed JSON are rejected (1.9ms)
+✔ strokes validate boundaries, types and payload size (1.8ms)
+✔ concurrent updates preserve existing elements; retries deduplicate (1.9ms)
+✔ clear changes epoch and prevents delayed strokes resurrecting content (0.8ms)
+✔ board size limit returns useful error (2.2ms)
+✔ Unicode snapshots fit frame limits and reassemble out of order (3.3ms)
+✔ interleaved snapshots remain independent (1.1ms)
+✔ health check returns 200 and valid JSON (66.0ms)
+✔ WebSocket rejects missing or malformed boardId (55.9ms)
+✔ WebSocket sync loads initial board snapshot (19.7ms)
+✔ draw persists, broadcasts to peers in the same room, and ACKs sender (18.2ms)
+✔ room isolation ensures drawing in room A does not bleed into room B (232.2ms)
+✔ database failure never sends a success ACK (230.5ms)
+✔ rowToBoard maps SQL columns to domain board attributes correctly (2.4ms)
+✔ in-memory store mode works cleanly without database pool for unit testing (8.7ms)
+✔ PostgreSQL pool store executes parameterized queries and transactions (1.0ms)
+✔ database outages propagate instead of returning fabricated data (1.3ms)
+✔ summary reads secret server-side and sends persisted notes and PNG to Gemini (51.0ms)
+✔ summary rejects unexpected origins and invalid payloads (2.7ms)
+✔ empty boards skip Gemini calls (0.7ms)
+✔ Gemini errors and missing output produce useful failures (91.9ms)
+✔ raster produces an actual PNG and eraser restores white pixels (140.7ms)
+✔ Render deployment blueprint (render.yaml) is valid and well-configured (20.1ms)
+✔ Vercel deployment configuration (vercel.json) is valid (0.6ms)
+✔ Environment templates contain all required configuration without leaking credentials (1.5ms)
 
-The backend unit tests inject test doubles at the AWS/network boundaries. They validate application behavior, not AWS service behavior. No test doubles are used by exported production handlers.
+ℹ tests 25 | pass 25 | fail 0 | cancelled 0 | duration_ms 2085.5ms
+```
 
-## Deployment configuration verification
+---
 
-- `cfn-lint` 1.61.0 against `template.yaml`: passed with exit 0 and no diagnostics.
-- `npm run build`: frontend and bundled Lambda handlers passed.
-- Both generated CommonJS Lambda bundles loaded in Node successfully.
-- `bash -n scripts/deploy.sh`: passed.
-- Python secret helper compilation: passed.
-- `node --check scripts/smoke.mjs`: passed.
-- Package installation audit: zero reported vulnerabilities at installation time.
-- Source scan found no AWS access key, Gemini API key or private-key material.
-- `.gitignore` excludes environment files, dependencies, artifacts and build output; `.env.example` remains included.
+## 3. Build & Compilation Verification
 
-## Phase implementation record
+- **Production Frontend Build:**
+  ```
+  vite v7.3.8 building client environment for production...
+  transforming...
+  ✓ 27 modules transformed.
+  dist/index.html                   0.61 kB │ gzip:  0.37 kB
+  dist/assets/index-D57x0G21.css    5.99 kB │ gzip:  2.00 kB
+  dist/assets/index-DnXa6A6D.js   230.92 kB │ gzip: 72.64 kB
+  ✓ built in 5.66s
+  ```
+- **Backend Node.js Execution:**
+  - Standard ES Module (`type: "module"`).
+  - No bundler or transpilation required; executes cleanly on Node.js >=20.
+  - Native WebSocket server verified using `scripts/smoke.mjs`.
 
-| Requested phase | Delivered | Verification |
-| --- | --- | --- |
-| 1–2: frontend and whiteboard | React shell, canvas, pen/eraser/text, room and status controls | Production build and browser layout/input checks |
-| 3: DynamoDB | BoardState and Connections with GSI/TTL | Schema contracts, conditional-write tests |
-| 4–5: Lambda and API Gateway | Four function resources, six WS routes and REST POST | Handler tests, template contracts, cfn-lint |
-| 6–7: sync and persistence | Revisioned snapshots, CAS, reconnect, retry, clear epochs | Protocol and state-transition tests; AWS live checks pending |
-| 8–9: summarization and secrets | Persisted board rendering, Gemini request, secret retrieval/cache | Handler/raster tests with injected upstream responses |
-| 10: hosting | S3, CloudFront OAC, upload/configuration script | Template validation and script checks |
-| 11–12: debugging and documentation | Tests, README, manual test procedure, live smoke script | Complete local check and consistency review |
+---
 
-## Verification that still requires AWS account access
+## 4. End-to-End WebSocket Verification
 
-AWS CLI and SAM CLI were not installed on this host. No AWS account identity or Gemini secret was provided for deployment. Remaining checks are cloud-specific:
+- `scripts/smoke.mjs` executed against a running server:
+  - Client A and Client B connected to the same room.
+  - Client A drew a text note; Client B received the broadcast snapshot.
+  - Client B drew a pen stroke; Client A received the broadcast snapshot.
+  - Reconnect test verified persistence restoration.
+  - Board clear verified real-time epoch reset across all clients.
+  - Output: `PASS: live two-client broadcast, persistence, reconnect and clear`.
 
-- Actual CloudFormation deployment and resource creation.
-- Deployed Lambda permissions, API integrations, DynamoDB persistence and GSI propagation.
-- Two real users drawing through API Gateway, network disconnect recovery and cloud latency.
-- A real Secrets Manager value and Gemini model entitlement/quota.
-- CloudFront delivery, origin access restriction and deployment invalidation.
+---
 
-Use the README deployment script, `scripts/smoke.mjs`, and `docs/TESTING.md` to complete these checks. This repository is implemented and locally verified; it is not represented as an already deployed cloud service.
+## 5. Security & Credentials Audit
 
-## Publication and deployment preparation follow-up
-
-- Published publicly, with explicit user approval, to https://github.com/Abhishek240514/cloud_project on branch `main`.
-- Installed AWS CLI 2.42.1 and SAM CLI 1.174.0 on the development machine.
-- `sam validate --lint --template-file template.yaml --region us-east-1` passed.
-- AWS STS identity check returned `NoCredentials`; browser sign-in is required before deployment. No cloud stack or live Gemini request has been performed.
+- **Secrets in source code:** 0 found.
+- **AWS dependencies:** 100% eliminated (`@aws-sdk/*`, SAM template, Secrets Manager, Lambda handlers removed).
+- **CORS & Origin protection:** Configured in `server.js` and `summary.js` via `ALLOWED_ORIGINS`.
+- **SQL Injection protection:** 100% parameterized queries via `pg.Pool`.
+- **Payload limitations:** 64 KB JSON HTTP body limit; 16 KB WebSocket message limit; 1,500 stroke ceiling per board.
+- **Git status:** `.env` and `.env.local` ignored by `.gitignore`; `.env.example` verified with placeholders only.

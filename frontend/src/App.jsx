@@ -231,7 +231,7 @@ export default function App() {
         )}
         {status === "unconfigured" && (
           <div className="setup">
-            Connect your AWS backend to start collaborating. Set{" "}
+            Connect your backend to start collaborating. Set{" "}
             <code>VITE_WEBSOCKET_URL</code> and <code>VITE_API_URL</code> in{" "}
             <code>frontend/.env.local</code>, then restart Vite. See the README
             for deployment.
@@ -387,7 +387,7 @@ export default function App() {
         </div>
         <footer>
           <span>COMMONBOARD / COLLABORATIVE WHITEBOARD</span>
-          <span>Built on AWS · Powered by ideas</span>
+          <span>Real-time collaboration · Powered by ideas</span>
         </footer>
       </main>
     </div>
