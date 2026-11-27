@@ -6,7 +6,7 @@ export function summaryHandler({
   store = createStore(),
   fetcher = fetch,
   apiKey = process.env.GEMINI_API_KEY,
-  model = process.env.GEMINI_MODEL || "gemini-1.5-flash",
+  model = process.env.GEMINI_MODEL || "gemini-flash-lite-latest",
 } = {}) {
   return async (reqOrEvent, res) => {
     // Supports both Express (req, res) and event-based handlers
@@ -68,7 +68,8 @@ export function summaryHandler({
         );
       }
 
-      const activeModel = model || process.env.GEMINI_MODEL || "gemini-1.5-flash";
+      const activeModel =
+        model || process.env.GEMINI_MODEL || "gemini-flash-lite-latest";
       if (!/^[a-zA-Z0-9.-]+$/.test(activeModel)) {
         throw new AppError("Invalid Gemini model configuration.", 500);
       }

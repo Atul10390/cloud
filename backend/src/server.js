@@ -6,6 +6,13 @@ import { createStore } from "./store.js";
 import { boardId, snapshotFrames, AppError } from "./domain.js";
 import { summaryHandler } from "./summary.js";
 
+// Load local .env file if available (Node.js 20.12+)
+if (typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(".env");
+  } catch {}
+}
+
 export function createServer({
   store = createStore(),
   summary = summaryHandler({ store }),

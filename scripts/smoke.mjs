@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { snapshotAssembler } from "../frontend/src/protocol.js";
 
+if (typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(".env");
+  } catch {}
+}
+
 const endpoint = process.env.WEBSOCKET_URL || "ws://127.0.0.1:3000";
 if (!endpoint.startsWith("ws://") && !endpoint.startsWith("wss://")) {
   throw new Error("Set WEBSOCKET_URL to the ws:// or wss:// server URL.");
